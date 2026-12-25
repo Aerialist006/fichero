@@ -12,14 +12,11 @@ permissions:
 jobs:
   build-and-release-apk:
     runs-on: ubuntu-latest
-    env:
-      GIT_DEFAULT_HASH: sha256
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
           fetch-depth: 0
 
       - name: Validate Android signing secrets
@@ -121,12 +118,8 @@ jobs:
         run: |
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > src-tauri/gen/android/app/fichero-release.jks
 
-          cat > src-tauri/gen/android/keystore.properties <<EOF
-          storePassword=${KEYSTORE_PASSWORD}
-          keyPassword=${KEY_PASSWORD}
-          keyAlias=${KEY_ALIAS}
-          storeFile=fichero-release.jks
-          EOF
+          printf "storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=fichero-release.jks\n" \
+            "$KEYSTORE_PASSWORD" "$KEY_PASSWORD" "$KEY_ALIAS" > src-tauri/gen/android/keystore.properties
 
           python3 - <<'PYEOF'
           from pathlib import Path
@@ -142,10 +135,8 @@ jobs:
               keystoreProperties.load(java.io.FileInputStream(keystorePropertiesFile))
           }
           """
-              # Inject properties loader right before `android {`
               text = text.replace("android {", signing_block + "\nandroid {", 1)
 
-              # Inject signingConfigs block inside `android {`
               signing_cfg = """android {
               signingConfigs {
                   create("release") {
@@ -159,7 +150,6 @@ jobs:
               }"""
               text = text.replace("android {", signing_cfg, 1)
 
-              # Attach release signingConfig inside release buildType
               if 'getByName("release") {' in text:
                   text = text.replace(
                       'getByName("release") {',
