@@ -148,6 +148,14 @@ export interface Translations {
   runtimeWeb: string;
   storageLabel: string;
   storageValue: string;
+  updatesLabel: string;
+  checkForUpdatesBtn: string;
+  checkingUpdates: string;
+  upToDate: (v: string) => string;
+  updateAvailable: (v: string) => string;
+  downloadApkBtn: string;
+  noReleasesYet: string;
+  updateCheckError: string;
 
   // Shortcut Modal
   editShortcutTitle: string;
@@ -345,6 +353,14 @@ const EN: Translations = {
   runtimeWeb: 'Web Preview',
   storageLabel: 'Storage',
   storageValue: 'Offline local',
+  updatesLabel: 'Updates',
+  checkForUpdatesBtn: 'Check for updates',
+  checkingUpdates: 'Checking...',
+  upToDate: (v) => `Up to date (v${v})`,
+  updateAvailable: (v) => `Update available: v${v}`,
+  downloadApkBtn: 'Download APK',
+  noReleasesYet: 'No releases published yet',
+  updateCheckError: 'Could not check for updates',
 
   editShortcutTitle: 'Edit shortcut',
   newShortcutTitle: 'New shortcut',
@@ -543,6 +559,14 @@ const ES: Translations = {
   runtimeWeb: 'Vista web',
   storageLabel: 'Almacenamiento',
   storageValue: 'Local sin conexión',
+  updatesLabel: 'Actualizaciones',
+  checkForUpdatesBtn: 'Buscar actualizaciones',
+  checkingUpdates: 'Comprobando...',
+  upToDate: (v) => `Al día (v${v})`,
+  updateAvailable: (v) => `Actualización disponible: v${v}`,
+  downloadApkBtn: 'Descargar APK',
+  noReleasesYet: 'Sin versiones publicadas',
+  updateCheckError: 'No se pudo comprobar',
 
   editShortcutTitle: 'Editar atajo',
   newShortcutTitle: 'Nuevo atajo',

@@ -1,5 +1,11 @@
+import { useState } from 'react';
 import type { Translations } from '../lib/i18n';
 import { isTauriRuntime } from '../lib/storage';
+import {
+  APP_VERSION,
+  checkForAppUpdate,
+  type UpdateCheckResult,
+} from '../lib/updater';
 import type {
   AppSettings,
   LanguageCode,
@@ -26,6 +32,17 @@ export function SettingsPage({
   onRequestFactoryReset,
 }: SettingsPageProps) {
   const tauri = isTauriRuntime();
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(
+    null,
+  );
+
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    const result = await checkForAppUpdate(APP_VERSION);
+    setUpdateResult(result);
+    setCheckingUpdate(false);
+  };
 
   return (
     <div>
@@ -303,7 +320,7 @@ export function SettingsPage({
             {t.appName}
           </span>
           <span className="tabular" style={{ fontSize: 13, fontWeight: 600 }}>
-            {t.versionLabel} 1.0.0
+            {t.versionLabel} {APP_VERSION}
           </span>
         </div>
         <div className="list-row">
@@ -321,6 +338,88 @@ export function SettingsPage({
           <span style={{ fontSize: 13, fontWeight: 600 }}>
             {t.storageValue}
           </span>
+        </div>
+        <div
+          className="list-row"
+          style={{
+            flexDirection: 'column',
+            alignItems: 'stretch',
+            gap: 10,
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+            }}
+          >
+            <span
+              style={{ fontSize: 13, color: 'var(--color-muted-foreground)' }}
+            >
+              {t.updatesLabel}
+            </span>
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              onClick={handleCheckUpdate}
+              disabled={checkingUpdate}
+            >
+              {checkingUpdate ? t.checkingUpdates : t.checkForUpdatesBtn}
+            </button>
+          </div>
+
+          {updateResult?.status === 'up-to-date' && (
+            <div
+              className="tabular"
+              style={{ fontSize: 12, color: 'var(--color-muted-foreground)' }}
+            >
+              {t.upToDate(updateResult.latestVersion)}
+            </div>
+          )}
+
+          {updateResult?.status === 'none' && (
+            <div
+              style={{ fontSize: 12, color: 'var(--color-muted-foreground)' }}
+            >
+              {t.noReleasesYet}
+            </div>
+          )}
+
+          {updateResult?.status === 'error' && (
+            <div style={{ fontSize: 12, color: 'var(--color-destructive)' }}>
+              {t.updateCheckError}
+            </div>
+          )}
+
+          {updateResult?.status === 'update-available' && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                padding: '10px 12px',
+                borderRadius: 'var(--radius-sm)',
+                border: '1px solid var(--color-border-strong)',
+                background: 'var(--color-muted)',
+              }}
+            >
+              <span className="tabular" style={{ fontSize: 12.5, fontWeight: 600 }}>
+                {t.updateAvailable(updateResult.latestVersion)}
+              </span>
+              <a
+                href={updateResult.downloadUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-primary btn-sm"
+                style={{ textDecoration: 'none' }}
+              >
+                {t.downloadApkBtn}
+              </a>
+            </div>
+          )}
         </div>
       </div>
     </div>

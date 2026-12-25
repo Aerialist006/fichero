@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build & Release Signed Android APK
 
 on:
   push:
@@ -6,13 +6,40 @@ on:
       - main
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
-  build-android-apk:
+  build-and-release-apk:
     runs-on: ubuntu-latest
+    env:
+      GIT_DEFAULT_HASH: sha256
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+
+      - name: Validate Android signing secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          MISSING=""
+          [ -z "$ANDROID_KEYSTORE_BASE64" ] && MISSING="$MISSING ANDROID_KEYSTORE_BASE64"
+          [ -z "$KEYSTORE_PASSWORD" ] && MISSING="$MISSING KEYSTORE_PASSWORD"
+          [ -z "$KEY_ALIAS" ] && MISSING="$MISSING KEY_ALIAS"
+          [ -z "$KEY_PASSWORD" ] && MISSING="$MISSING KEY_PASSWORD"
+          if [ -n "$MISSING" ]; then
+            echo "::error::Missing required GitHub Actions signing secrets:$MISSING"
+            echo "Add them in Settings -> Secrets and variables -> Actions to produce a signed APK for in-place auto-updates."
+            exit 1
+          fi
+          echo "All Android signing secrets are configured."
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -45,6 +72,14 @@ jobs:
         with:
           workspaces: src-tauri
 
+      - name: Read app version
+        id: meta
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Building Fichero v$VERSION"
+
       - name: Install npm dependencies
         run: npm ci
 
@@ -57,31 +92,122 @@ jobs:
             npx tauri android init --ci
           fi
 
-      - name: Ensure Android CAMERA permission in manifest
+      - name: Ensure Android CAMERA and INTERNET permissions
         run: |
           MANIFEST="src-tauri/gen/android/app/src/main/AndroidManifest.xml"
           if ! grep -q "android.permission.CAMERA" "$MANIFEST"; then
             sed -i 's|<application|    <uses-permission android:name="android.permission.CAMERA" />\n    <application|' "$MANIFEST"
           fi
-          cat "$MANIFEST"
+          if ! grep -q "android.permission.INTERNET" "$MANIFEST"; then
+            sed -i 's|<application|    <uses-permission android:name="android.permission.INTERNET" />\n    <application|' "$MANIFEST"
+          fi
 
-      - name: Build Android APK (arm64 debug-signed, sideloadable)
-        run: npx tauri android build --apk --debug --target aarch64
+      - name: Decode keystore and configure release signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > src-tauri/gen/android/app/fichero-release.jks
 
-      - name: Locate generated APK
+          cat > src-tauri/gen/android/keystore.properties <<EOF
+          storePassword=${KEYSTORE_PASSWORD}
+          keyPassword=${KEY_PASSWORD}
+          keyAlias=${KEY_ALIAS}
+          storeFile=fichero-release.jks
+          EOF
+
+          python3 - <<'PYEOF'
+          from pathlib import Path
+
+          gradle_path = Path("src-tauri/gen/android/app/build.gradle.kts")
+          text = gradle_path.read_text()
+
+          if "signingConfigs" not in text:
+              signing_block = """
+          val keystorePropertiesFile = rootProject.file("keystore.properties")
+          val keystoreProperties = java.util.Properties()
+          if (keystorePropertiesFile.exists()) {
+              keystoreProperties.load(java.io.FileInputStream(keystorePropertiesFile))
+          }
+          """
+              # Inject properties loader right before `android {`
+              text = text.replace("android {", signing_block + "\nandroid {", 1)
+
+              # Inject signingConfigs block inside `android {`
+              signing_cfg = """android {
+              signingConfigs {
+                  create("release") {
+                      if (keystorePropertiesFile.exists()) {
+                          storeFile = file(keystoreProperties.getProperty("storeFile"))
+                          storePassword = keystoreProperties.getProperty("storePassword")
+                          keyAlias = keystoreProperties.getProperty("keyAlias")
+                          keyPassword = keystoreProperties.getProperty("keyPassword")
+                      }
+                  }
+              }"""
+              text = text.replace("android {", signing_cfg, 1)
+
+              # Attach release signingConfig inside release buildType
+              if 'getByName("release") {' in text:
+                  text = text.replace(
+                      'getByName("release") {',
+                      'getByName("release") {\n            signingConfig = signingConfigs.getByName("release")',
+                      1,
+                  )
+              elif 'buildTypes {' in text:
+                  text = text.replace(
+                      'buildTypes {',
+                      'buildTypes {\n        getByName("release") {\n            signingConfig = signingConfigs.getByName("release")\n        }',
+                      1,
+                  )
+
+              gradle_path.write_text(text)
+              print("Configured release signing in build.gradle.kts")
+          else:
+              print("signingConfigs already present in build.gradle.kts")
+          PYEOF
+
+      - name: Build signed Android release APK
+        run: npx tauri android build --apk --target aarch64
+
+      - name: Prepare versioned APK and verify signature
         id: find-apk
         run: |
-          APK_PATH=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
-          if [ -z "$APK_PATH" ]; then
-            echo "ERROR: No APK found"
+          SRC_APK=$(find src-tauri/gen/android/app/build/outputs/apk/universal/release src-tauri/gen/android/app/build/outputs/apk -name "*release*.apk" 2>/dev/null | head -n 1)
+          if [ -z "$SRC_APK" ]; then
+            echo "::error::No release APK found!"
+            find src-tauri/gen/android/app/build/outputs/apk -type f || true
             exit 1
           fi
-          echo "apk_path=$APK_PATH" >> "$GITHUB_OUTPUT"
-          ls -lh "$APK_PATH"
+          OUT_APK="fichero-${{ steps.meta.outputs.tag }}.apk"
+          cp "$SRC_APK" "$OUT_APK"
+          "${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --print-certs "$OUT_APK"
+          ls -lh "$OUT_APK"
+          echo "apk_path=$OUT_APK" >> "$GITHUB_OUTPUT"
 
-      - name: Upload Android APK artifact
+      - name: Upload signed APK workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: fichero-android-apk
           path: ${{ steps.find-apk.outputs.apk_path }}
           retention-days: 30
+
+      - name: Publish GitHub Release with APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Fichero ${{ steps.meta.outputs.tag }}
+          body: |
+            Signed Android release build of **Fichero ${{ steps.meta.outputs.tag }}** (arm64).
+            Install directly on Android — future releases share the same signing key for seamless in-place updates.
+          files: ${{ steps.find-apk.outputs.apk_path }}
+          draft: false
+          prerelease: false
+          make_latest: 'true'
+
+      - name: Clean up temporary keystore files
+        if: always()
+        run: |
+          rm -f src-tauri/gen/android/app/fichero-release.jks src-tauri/gen/android/keystore.properties

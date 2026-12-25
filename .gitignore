@@ -13,6 +13,13 @@ src-tauri/gen/schemas/
 src-tauri/gen/android/
 src-tauri/gen/apple/
 
+# Keystores & signing secrets (never commit!)
+*.jks
+*.keystore
+*.p12
+keystore.properties
+key.properties
+
 # OS & editor files
 .DS_Store
 *.log
