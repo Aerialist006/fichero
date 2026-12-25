@@ -22,6 +22,7 @@ jobs:
           git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"
           git fetch --depth=1 origin "${{ github.ref }}"
           git checkout FETCH_HEAD
+          echo "Checked out commit: $(git rev-parse --short HEAD)"
 
       - name: Validate Android signing secrets
         env:
@@ -131,34 +132,34 @@ jobs:
           gradle_path = Path("src-tauri/gen/android/app/build.gradle.kts")
           text = gradle_path.read_text()
 
-          # Prepend explicit imports so Kotlin DSL does not clash with Android's `java` block
-          imports_to_add = []
-          for imp in ("import java.util.Properties", "import java.io.FileInputStream"):
-              if imp not in text:
-                  imports_to_add.append(imp)
-          if imports_to_add:
-              text = "\n".join(imports_to_add) + "\n\n" + text
-
           if "signingConfigs" not in text:
-              signing_block = """val keystorePropertiesFile = rootProject.file("keystore.properties")
-          val keystoreProperties = Properties()
-          if (keystorePropertiesFile.exists()) {
-              FileInputStream(keystorePropertiesFile).use { keystoreProperties.load(it) }
+              signing_block = '''val keystorePropertiesFile = rootProject.file("keystore.properties")
+          val keystoreProps: Map<String, String> = if (keystorePropertiesFile.exists()) {
+              keystorePropertiesFile.readLines()
+                  .map { it.trim() }
+                  .filter { it.isNotEmpty() && !it.startsWith("#") && it.contains("=") }
+                  .associate { line ->
+                      val idx = line.indexOf("=")
+                      line.substring(0, idx).trim() to line.substring(idx + 1).trim()
+                  }
+          } else {
+              emptyMap()
           }
-          """
+          '''
               text = text.replace("android {", signing_block + "\nandroid {", 1)
 
-              signing_cfg = """android {
+              signing_cfg = '''android {
               signingConfigs {
                   create("release") {
-                      if (keystorePropertiesFile.exists()) {
-                          storeFile = file(keystoreProperties.getProperty("storeFile"))
-                          storePassword = keystoreProperties.getProperty("storePassword")
-                          keyAlias = keystoreProperties.getProperty("keyAlias")
-                          keyPassword = keystoreProperties.getProperty("keyPassword")
+                      val sf = keystoreProps["storeFile"]
+                      if (sf != null) {
+                          storeFile = file(sf)
+                          storePassword = keystoreProps["storePassword"]
+                          keyAlias = keystoreProps["keyAlias"]
+                          keyPassword = keystoreProps["keyPassword"]
                       }
                   }
-              }"""
+              }'''
               text = text.replace("android {", signing_cfg, 1)
 
               if 'getByName("release") {' in text:
@@ -175,11 +176,12 @@ jobs:
                   )
 
               gradle_path.write_text(text)
-              print("Configured release signing in build.gradle.kts")
+              print("Configured pure-Kotlin release signing in build.gradle.kts")
           else:
-              gradle_path.write_text(text)
               print("signingConfigs already present in build.gradle.kts")
           PYEOF
+          echo "--- build.gradle.kts preview ---"
+          head -n 45 src-tauri/gen/android/app/build.gradle.kts
 
       - name: Build signed Android release APK
         run: npx tauri android build --apk --target aarch64
