@@ -1,0 +1,20 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+*.tsbuildinfo
+
+# Tauri / Rust build artifacts
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# Generated mobile scaffolds (initialized cleanly in CI / locally)
+src-tauri/gen/android/
+src-tauri/gen/apple/
+
+# OS & editor files
+.DS_Store
+*.log
+.env
+.env.*
