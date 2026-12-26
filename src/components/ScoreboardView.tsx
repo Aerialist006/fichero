@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import type { Translations } from '../lib/i18n';
+import { resolveTeamName, type Translations } from '../lib/i18n';
 import type {
   MatchPreset,
   RoundEntry,
@@ -50,7 +50,11 @@ export function ScoreboardView({
   onRequestReset,
 }: ScoreboardViewProps) {
   const [manualInput, setManualInput] = useState('');
-  const activeTeam = teams[activeTeamId];
+  const activeTeamName = resolveTeamName(
+    teams[activeTeamId].name,
+    activeTeamId,
+    t,
+  );
 
   const handleManualSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -86,6 +90,7 @@ export function ScoreboardView({
       <div className="score-grid">
         {(['teamA', 'teamB'] as TeamId[]).map((id) => {
           const team = teams[id];
+          const teamName = resolveTeamName(team.name, id, t);
           const score = scores[id];
           const pct = Math.min(
             100,
@@ -103,7 +108,7 @@ export function ScoreboardView({
               aria-pressed={isActive}
             >
               <div className="team-cell-top">
-                <span className="team-name">{team.name}</span>
+                <span className="team-name">{teamName}</span>
                 <span className="team-indicator">
                   {isActive ? t.active : t.select}
                 </span>
@@ -133,7 +138,7 @@ export function ScoreboardView({
               whiteSpace: 'nowrap',
             }}
           >
-            {t.scoringFor} <strong>{activeTeam.name}</strong>
+            {t.scoringFor} <strong>{activeTeamName}</strong>
           </span>
           <span style={{ flexShrink: 0 }}>{t.tapToSwitch}</span>
         </div>
@@ -169,7 +174,7 @@ export function ScoreboardView({
           <input
             type="number"
             inputMode="numeric"
-            aria-label={t.pointsInputAria(activeTeam.name)}
+            aria-label={t.pointsInputAria(activeTeamName)}
             className="numeric-input tabular"
             placeholder={t.pointsPlaceholder}
             value={manualInput}
@@ -267,14 +272,18 @@ export function ScoreboardView({
           </div>
           <div className="list-card">
             {recentRounds.slice(0, 3).map((round) => {
-              const team = teams[round.teamId];
+              const teamName = resolveTeamName(
+                teams[round.teamId].name,
+                round.teamId,
+                t,
+              );
               return (
                 <div key={round.id} className="list-row">
                   <div className="list-row-main">
                     <div className="list-row-title">{round.label}</div>
                     <div className="list-row-meta">
                       <span className="tabular">#{round.roundNumber}</span>
-                      <span>{team.name}</span>
+                      <span>{teamName}</span>
                       <span className="tag">{t.sourceLabel(round.source)}</span>
                     </div>
                   </div>

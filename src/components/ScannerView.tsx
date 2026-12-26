@@ -14,14 +14,14 @@ import {
   type DebugSamplePhoto,
 } from '../lib/debugConfig';
 import { pairDominoEnds } from '../lib/dominoTileDetector';
-import type { Translations } from '../lib/i18n';
+import { resolveTeamName, type Translations } from '../lib/i18n';
+import { MiniDomino } from './MiniDomino';
 import {
   detectDominoesUnified,
   extractScaledImageData,
 } from '../lib/pipDetector';
 import {
   computeTileScore,
-  formatTileLabel,
   getMaxEndValue,
   recalculatePairedTiles,
   sumPairedTiles,
@@ -43,7 +43,6 @@ interface ScannerViewProps {
   teams: { teamA: TeamConfig; teamB: TeamConfig };
   activeTeamId: TeamId;
   dominoSet: DominoSet;
-  doubleBlankValue: number;
   tileOverrides: TileOverrideRule[];
   defaultPolarity: TilePolarity;
   defaultSensitivity: number;
@@ -51,7 +50,6 @@ interface ScannerViewProps {
   t: Translations;
   onClose: () => void;
   onSelectTeam: (teamId: TeamId) => void;
-  onChangeDominoSet: (set: DominoSet) => void;
   onCommitScan: (
     points: number,
     unitCount: number,
@@ -65,7 +63,6 @@ export function ScannerView({
   teams,
   activeTeamId,
   dominoSet,
-  doubleBlankValue,
   tileOverrides,
   defaultPolarity,
   defaultSensitivity,
@@ -73,7 +70,6 @@ export function ScannerView({
   t,
   onClose,
   onSelectTeam,
-  onChangeDominoSet,
   onCommitScan,
   onUpdateScannerPrefs,
 }: ScannerViewProps) {
@@ -111,12 +107,10 @@ export function ScannerView({
   const selectedTile =
     pairedTiles.find((tile) => tile.id === selectedTileId) ?? null;
 
-  // Keep tile scores synced if preset overrides or double-blank value change
+  // Keep tile scores synced if preset overrides change
   useEffect(() => {
-    setPairedTiles((prev) =>
-      recalculatePairedTiles(prev, doubleBlankValue, tileOverrides),
-    );
-  }, [doubleBlankValue, tileOverrides]);
+    setPairedTiles((prev) => recalculatePairedTiles(prev, tileOverrides));
+  }, [tileOverrides]);
 
   const stopCamera = useCallback(() => {
     if (streamRef.current) {
@@ -155,7 +149,6 @@ export function ScannerView({
         result.pips,
         result.polarityUsed,
         activeSet,
-        doubleBlankValue,
         tileOverrides,
       );
       setDetection(result);
@@ -165,7 +158,7 @@ export function ScannerView({
       setSelectedTileId(null);
       setOverlayMode(paired.length > 0 || (result.tiles?.length ?? 0) > 0 ? 'ends' : 'pips');
     },
-    [doubleBlankValue, tileOverrides],
+    [tileOverrides],
   );
 
   const startCamera = async () => {
@@ -252,7 +245,6 @@ export function ScannerView({
         result.pips,
         result.polarityUsed,
         dominoSet,
-        doubleBlankValue,
         tileOverrides,
       );
       setDetection(result);
@@ -262,7 +254,7 @@ export function ScannerView({
       setSelectedTileId(null);
       setOverlayMode(paired.length > 0 || (result.tiles?.length ?? 0) > 0 ? 'ends' : 'pips');
     },
-    [polarity, sensitivity, dominoSet, doubleBlankValue, tileOverrides],
+    [polarity, sensitivity, dominoSet, tileOverrides],
   );
 
   const captureFromVideo = () => {
@@ -305,13 +297,6 @@ export function ScannerView({
     setSensitivity(next);
     onUpdateScannerPrefs(polarity, next);
     if (hasSnapshot) runDetection(polarity, next, dominoSet);
-  };
-
-  const handleDominoSetChange = (next: DominoSet) => {
-    onChangeDominoSet(next);
-    if (hasSnapshot) {
-      runDetection(polarity, sensitivity, next);
-    }
   };
 
   const handleOverlayClick = (e: MouseEvent<HTMLDivElement>) => {
@@ -371,12 +356,7 @@ export function ScannerView({
         if (tile.id !== tileId) return tile;
         const nextA = which === 'A' ? value : tile.endA.value;
         const nextB = which === 'B' ? value : tile.endB.value;
-        const scored = computeTileScore(
-          nextA,
-          nextB,
-          doubleBlankValue,
-          tileOverrides,
-        );
+        const scored = computeTileScore(nextA, nextB, tileOverrides);
         return {
           ...tile,
           endA: { ...tile.endA, value: nextA },
@@ -390,7 +370,7 @@ export function ScannerView({
   };
 
   const handleAddManualTile = () => {
-    const scored = computeTileScore(0, 0, doubleBlankValue, tileOverrides);
+    const scored = computeTileScore(0, 0, tileOverrides);
     const newId = createId('manual-tile');
     setPairedTiles((prev) => [
       ...prev,
@@ -444,7 +424,11 @@ export function ScannerView({
     setSelectedBonusId(null);
   };
 
-  const activeTeam = teams[activeTeamId];
+  const activeTeamName = resolveTeamName(
+    teams[activeTeamId].name,
+    activeTeamId,
+    t,
+  );
   const usingPairedTiles = overlayMode === 'ends' && pairedTiles.length > 0;
   const tilePipTotal = onnxTiles.reduce((sum, tl) => sum + (tl.pipCount ?? 0), 0);
   const baseCount = usingPairedTiles
@@ -480,7 +464,7 @@ export function ScannerView({
 
       <div className="view-scroll" style={{ paddingBottom: 28 }}>
         {/* Target Team Switcher */}
-        <div className="segmented two" style={{ marginBottom: 8 }}>
+        <div className="segmented two" style={{ marginBottom: 12 }}>
           {(['teamA', 'teamB'] as TeamId[]).map((id) => (
             <button
               key={id}
@@ -488,29 +472,9 @@ export function ScannerView({
               className={`seg-btn ${activeTeamId === id ? 'active' : ''}`}
               onClick={() => onSelectTeam(id)}
             >
-              {teams[id].name}
+              {resolveTeamName(teams[id].name, id, t)}
             </button>
           ))}
-        </div>
-
-        {/* Domino Set Switcher (Standard Double-6 / Cuban Double-9) */}
-        <div className="segmented two" style={{ marginBottom: 12 }}>
-          <button
-            type="button"
-            className={`seg-btn ${dominoSet === 'double-6' ? 'active' : ''}`}
-            style={{ height: 32, fontSize: 12 }}
-            onClick={() => handleDominoSetChange('double-6')}
-          >
-            {t.double6Label} · {t.double6Hint}
-          </button>
-          <button
-            type="button"
-            className={`seg-btn ${dominoSet === 'double-9' ? 'active' : ''}`}
-            style={{ height: 32, fontSize: 12 }}
-            onClick={() => handleDominoSetChange('double-9')}
-          >
-            {t.double9Label} · {t.double9Hint}
-          </button>
         </div>
 
         {/* Camera / Snapshot Stage (exact natural aspect ratio for zero overlay drift!) */}
@@ -888,9 +852,11 @@ export function ScannerView({
                             setSelectedTileId(isSel ? null : tile.id)
                           }
                         >
-                          <span>
-                            {formatTileLabel(tile.endA.value, tile.endB.value)}
-                          </span>
+                          <MiniDomino
+                            a={tile.endA.value}
+                            b={tile.endB.value}
+                            size="xs"
+                          />
                           <span className="tile-chip-pts">
                             {tile.finalPoints}
                             {tile.overrideApplied ? '*' : ''}
@@ -934,17 +900,24 @@ export function ScannerView({
                     justifyContent: 'space-between',
                   }}
                 >
-                  <span style={{ fontSize: 13, fontWeight: 700 }} className="tabular">
-                    {t.editTileTitle}:{' '}
-                    {formatTileLabel(
-                      selectedTile.endA.value,
-                      selectedTile.endB.value,
-                    )}{' '}
-                    = {selectedTile.finalPoints} pts
+                  <span
+                    style={{
+                      fontSize: 13,
+                      fontWeight: 700,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 8,
+                    }}
+                    className="tabular"
+                  >
+                    <MiniDomino
+                      a={selectedTile.endA.value}
+                      b={selectedTile.endB.value}
+                      size="sm"
+                    />
+                    <span>= {selectedTile.finalPoints} pts</span>
                     {selectedTile.overrideApplied && (
-                      <span className="tag" style={{ marginLeft: 6 }}>
-                        {t.ruleOverrideTag}
-                      </span>
+                      <span className="tag">{t.ruleOverrideTag}</span>
                     )}
                   </span>
                   <button
@@ -1059,7 +1032,7 @@ export function ScannerView({
                   onClose();
                 }}
               >
-                {t.addScanToTeam(totalWithBonus, activeTeam.name)}
+                {t.addScanToTeam(totalWithBonus, activeTeamName)}
               </button>
               <button
                 type="button"
@@ -1139,26 +1112,6 @@ export function ScannerView({
             value={sensitivity}
             onChange={(e) => handleSensitivityChange(Number(e.target.value))}
           />
-          {detection?.backend && (
-            <div
-              style={{
-                marginTop: 10,
-                paddingTop: 10,
-                borderTop: '1px solid var(--color-border)',
-                fontSize: 11.5,
-                color: 'var(--color-muted-foreground)',
-              }}
-            >
-              {t.detectorBackendLabel}:{' '}
-              <strong style={{ color: 'var(--color-foreground)' }}>
-                {detection.backend === 'onnx'
-                  ? 'ONNX (Rust)'
-                  : detection.backend === 'rust-cv'
-                    ? 'Rust CV'
-                    : 'Web CV'}
-              </strong>
-            </div>
-          )}
         </div>
 
         {/* Debug-only local sample photos */}

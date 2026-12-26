@@ -1,4 +1,4 @@
-import type { LanguageCode, RoundSource } from '../types';
+import type { LanguageCode, RoundSource, TeamId } from '../types';
 
 export interface Translations {
   // Header & Nav
@@ -78,7 +78,6 @@ export interface Translations {
   polarityIvory: string;
   polarityDark: string;
   detectionSensitivity: string;
-  detectorBackendLabel: string;
   debugSamplesLabel: string;
   overlayModeEnds: string;
   overlayModePips: string;
@@ -97,8 +96,6 @@ export interface Translations {
   double9Label: string;
   double9Hint: string;
   specialTileRulesSection: string;
-  doubleBlankLabel: string;
-  doubleBlankDesc: string;
   customOverridesLabel: string;
   addOverrideBtn: string;
   noOverridesDesc: string;
@@ -145,6 +142,8 @@ export interface Translations {
   teamsSection: string;
   team1Label: string;
   team2Label: string;
+  defaultTeamA: string;
+  defaultTeamB: string;
   maxPointsSection: string;
   customTargetLabel: string;
   shortcutsSection: (n: number) => string;
@@ -315,7 +314,6 @@ const EN: Translations = {
   polarityIvory: 'Ivory',
   polarityDark: 'Dark',
   detectionSensitivity: 'Detection sensitivity',
-  detectorBackendLabel: 'Engine',
   debugSamplesLabel: 'Debug sample photos (local only)',
   overlayModeEnds: 'Ends',
   overlayModePips: 'Pips',
@@ -334,8 +332,6 @@ const EN: Translations = {
   double9Label: 'Double-9',
   double9Hint: 'Cuban (0–9)',
   specialTileRulesSection: 'Special tile rules',
-  doubleBlankLabel: 'Double blank [0|0]',
-  doubleBlankDesc: 'Custom point value for [0|0]',
   customOverridesLabel: 'Custom tile overrides',
   addOverrideBtn: '+ Add rule',
   noOverridesDesc: 'No custom overrides. All other tiles count as A + B.',
@@ -382,6 +378,8 @@ const EN: Translations = {
   teamsSection: 'Teams',
   team1Label: 'Team 1',
   team2Label: 'Team 2',
+  defaultTeamA: 'Team A',
+  defaultTeamB: 'Team B',
   maxPointsSection: 'Max points per match',
   customTargetLabel: 'Custom target score',
   shortcutsSection: (n) => `Shortcuts (${n})`,
@@ -552,7 +550,6 @@ const ES: Translations = {
   polarityIvory: 'Marfil',
   polarityDark: 'Oscuras',
   detectionSensitivity: 'Sensibilidad',
-  detectorBackendLabel: 'Motor',
   debugSamplesLabel: 'Fotos de prueba (solo local)',
   overlayModeEnds: 'Lados',
   overlayModePips: 'Puntos',
@@ -571,8 +568,6 @@ const ES: Translations = {
   double9Label: 'Doble 9',
   double9Hint: 'Cubano (0–9)',
   specialTileRulesSection: 'Reglas especiales de fichas',
-  doubleBlankLabel: 'Doble blanco [0|0]',
-  doubleBlankDesc: 'Valor especial para [0|0]',
   customOverridesLabel: 'Reglas personalizadas',
   addOverrideBtn: '+ Añadir regla',
   noOverridesDesc: 'Sin reglas extra. Las demás fichas suman A + B.',
@@ -619,6 +614,8 @@ const ES: Translations = {
   teamsSection: 'Equipos',
   team1Label: 'Equipo 1',
   team2Label: 'Equipo 2',
+  defaultTeamA: 'Equipo A',
+  defaultTeamB: 'Equipo B',
   maxPointsSection: 'Puntos máximos por partida',
   customTargetLabel: 'Meta personalizada',
   shortcutsSection: (n) => `Atajos (${n})`,
@@ -709,6 +706,17 @@ const ES: Translations = {
 
 export function getStrings(lang: LanguageCode): Translations {
   return lang === 'es' ? ES : EN;
+}
+
+/** Resolves a team display name, falling back cleanly to the localized placeholder when blank. */
+export function resolveTeamName(
+  name: string | undefined,
+  slot: TeamId,
+  t: Translations,
+): string {
+  const trimmed = (name ?? '').trim();
+  if (trimmed.length > 0) return trimmed;
+  return slot === 'teamA' ? t.defaultTeamA : t.defaultTeamB;
 }
 
 const ES_BUILTIN_NOTES: Record<string, string> = {

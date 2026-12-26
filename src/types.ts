@@ -42,8 +42,6 @@ export interface MatchPreset {
   teamBName: string;
   maxPoints: number;
   dominoSet: DominoSet;
-  /** Special value for double blank `[0|0]`. `null` or `0` counts as 0. */
-  doubleBlankValue: number;
   tileOverrides: TileOverrideRule[];
   shortcuts: ShortcutRule[];
   isBuiltIn?: boolean;
@@ -79,7 +77,6 @@ export interface CompletedMatch {
 export interface AppSettings {
   maxPoints: number;
   dominoSet: DominoSet;
-  doubleBlankValue: number;
   tileOverrides: TileOverrideRule[];
   theme: ThemeMode;
   language: LanguageCode;

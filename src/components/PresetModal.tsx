@@ -1,6 +1,6 @@
 import { X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { Translations } from '../lib/i18n';
+import { resolveTeamName, type Translations } from '../lib/i18n';
 import type { ShortcutRule, TeamConfig } from '../types';
 
 interface PresetModalProps {
@@ -74,8 +74,8 @@ export function PresetModal({
           }}
         >
           {t.newPresetSummary(
-            teams.teamA.name,
-            teams.teamB.name,
+            resolveTeamName(teams.teamA.name, 'teamA', t),
+            resolveTeamName(teams.teamB.name, 'teamB', t),
             maxPoints,
             shortcuts.length,
           )}

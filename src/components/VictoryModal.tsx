@@ -1,4 +1,4 @@
-import type { Translations } from '../lib/i18n';
+import { resolveTeamName, type Translations } from '../lib/i18n';
 import type { TeamConfig } from '../types';
 
 interface VictoryModalProps {
@@ -22,6 +22,9 @@ export function VictoryModal({
   onRematch,
   onUndoLast,
 }: VictoryModalProps) {
+  const winnerName = resolveTeamName(winner.name, winner.id, t);
+  const loserName = resolveTeamName(loser.name, loser.id, t);
+
   return (
     <div className="modal-backdrop center">
       <div
@@ -44,7 +47,7 @@ export function VictoryModal({
             marginBottom: 16,
           }}
         >
-          {t.teamWins(winner.name)}
+          {t.teamWins(winnerName)}
         </div>
 
         <div
@@ -63,14 +66,14 @@ export function VictoryModal({
         >
           <div>
             <div style={{ fontSize: 11, color: 'var(--color-muted-foreground)' }}>
-              {winner.name}
+              {winnerName}
             </div>
             <div style={{ fontSize: 32, fontWeight: 700 }}>{winnerScore}</div>
           </div>
           <span style={{ color: 'var(--color-muted-foreground)' }}>–</span>
           <div>
             <div style={{ fontSize: 11, color: 'var(--color-muted-foreground)' }}>
-              {loser.name}
+              {loserName}
             </div>
             <div
               style={{

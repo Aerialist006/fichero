@@ -1,4 +1,8 @@
-import { localizeBuiltInNote, type Translations } from '../lib/i18n';
+import {
+  localizeBuiltInNote,
+  resolveTeamName,
+  type Translations,
+} from '../lib/i18n';
 import type { LanguageCode, MatchPreset } from '../types';
 
 interface PresetsListViewProps {
@@ -71,7 +75,8 @@ export function PresetsListView({
                   )}
                 </div>
                 <div className="preset-card-meta tabular">
-                  {preset.teamAName} {t.vs} {preset.teamBName} ·{' '}
+                  {resolveTeamName(preset.teamAName, 'teamA', t)} {t.vs}{' '}
+                  {resolveTeamName(preset.teamBName, 'teamB', t)} ·{' '}
                   {preset.dominoSet === 'double-9' ? t.double9Label : t.double6Label} ·{' '}
                   {t.firstToShort(preset.maxPoints)}
                 </div>

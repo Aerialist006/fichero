@@ -2,7 +2,6 @@ import type { AppState, MatchPreset, ShortcutRule } from '../types';
 import { cloneTileOverrides } from '../lib/tileRules';
 
 export const MAX_POINTS_OPTIONS = [100, 150, 200, 300, 500];
-export const DOUBLE_BLANK_OPTIONS = [0, 10, 20, 25, 30];
 
 export const DOMINICAN_SHORTCUTS: ShortcutRule[] = [
   {
@@ -115,11 +114,10 @@ export const BUILT_IN_PRESETS: MatchPreset[] = [
     id: 'preset-dominican',
     name: 'Dominican Classic',
     description: 'Standard 200-point table rules',
-    teamAName: 'Nosotros',
-    teamBName: 'Ellos',
+    teamAName: '',
+    teamBName: '',
     maxPoints: 200,
     dominoSet: 'double-6',
-    doubleBlankValue: 0,
     tileOverrides: [],
     shortcuts: cloneShortcuts(DOMINICAN_SHORTCUTS),
     defaultPolarity: 'auto',
@@ -129,11 +127,10 @@ export const BUILT_IN_PRESETS: MatchPreset[] = [
     id: 'preset-cuban',
     name: 'Cuban Double-9',
     description: 'Cuban 55-tile set (ends 0–9)',
-    teamAName: 'Nosotros',
-    teamBName: 'Ellos',
+    teamAName: '',
+    teamBName: '',
     maxPoints: 100,
     dominoSet: 'double-9',
-    doubleBlankValue: 0,
     tileOverrides: [],
     shortcuts: cloneShortcuts(CUBAN_SHORTCUTS),
     defaultPolarity: 'auto',
@@ -143,11 +140,10 @@ export const BUILT_IN_PRESETS: MatchPreset[] = [
     id: 'preset-pr',
     name: 'Puerto Rican Mesa',
     description: 'Chuchazo +100 and first-pass bonus',
-    teamAName: 'Casa',
-    teamBName: 'Visita',
+    teamAName: '',
+    teamBName: '',
     maxPoints: 200,
     dominoSet: 'double-6',
-    doubleBlankValue: 0,
     tileOverrides: [],
     shortcuts: cloneShortcuts(PR_SHORTCUTS),
     defaultPolarity: 'auto',
@@ -157,11 +153,10 @@ export const BUILT_IN_PRESETS: MatchPreset[] = [
     id: 'preset-casual',
     name: 'Quick 100',
     description: 'Short game with simple bonuses',
-    teamAName: 'Team A',
-    teamBName: 'Team B',
+    teamAName: '',
+    teamBName: '',
     maxPoints: 100,
     dominoSet: 'double-6',
-    doubleBlankValue: 0,
     tileOverrides: [],
     shortcuts: cloneShortcuts(CASUAL_SHORTCUTS),
     defaultPolarity: 'auto',
@@ -172,7 +167,7 @@ export const BUILT_IN_PRESETS: MatchPreset[] = [
 export function createDefaultState(): AppState {
   const initialPreset = BUILT_IN_PRESETS[0];
   return {
-    version: 4,
+    version: 5,
     teams: {
       teamA: {
         id: 'teamA',
@@ -186,7 +181,6 @@ export function createDefaultState(): AppState {
     settings: {
       maxPoints: initialPreset.maxPoints,
       dominoSet: initialPreset.dominoSet,
-      doubleBlankValue: initialPreset.doubleBlankValue,
       tileOverrides: cloneTileOverrides(initialPreset.tileOverrides),
       theme: 'light',
       language: 'en',

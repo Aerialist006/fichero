@@ -1,8 +1,19 @@
-import type { AppState, MatchPreset } from '../types';
+import type { AppState, MatchPreset, TileOverrideRule } from '../types';
 import { BUILT_IN_PRESETS, createDefaultState } from '../data/defaults';
-import { cloneTileOverrides } from './tileRules';
+import { canonicalTileKey, cloneTileOverrides } from './tileRules';
 
 const STORAGE_KEY = 'fichero_app_state_v1';
+
+const LEGACY_BUILTIN_NAMES = new Set([
+  'Nosotros',
+  'Ellos',
+  'Casa',
+  'Visita',
+  'Team A',
+  'Team B',
+  'Equipo A',
+  'Equipo B',
+]);
 
 declare global {
   interface Window {
@@ -14,37 +25,64 @@ export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__);
 }
 
+function mergeLegacyDoubleBlank(
+  overrides: unknown,
+  legacyDoubleBlank: unknown,
+): TileOverrideRule[] {
+  const base: TileOverrideRule[] = Array.isArray(overrides)
+    ? overrides.map((r) => ({
+        id: String((r as TileOverrideRule).id),
+        a: Number((r as TileOverrideRule).a) || 0,
+        b: Number((r as TileOverrideRule).b) || 0,
+        points: Number((r as TileOverrideRule).points) || 0,
+      }))
+    : [];
+  const val = typeof legacyDoubleBlank === 'number' ? legacyDoubleBlank : 0;
+  if (val > 0 && !base.some((r) => canonicalTileKey(r.a, r.b) === '0-0')) {
+    base.push({ id: 'tr-0-0', a: 0, b: 0, points: val });
+  }
+  return base;
+}
+
 function hydrateState(raw: string | null): AppState {
   const fallback = createDefaultState();
   if (!raw) return fallback;
   try {
-    const parsed = JSON.parse(raw) as Partial<AppState>;
+    const parsed = JSON.parse(raw) as Omit<
+      Partial<AppState>,
+      'settings' | 'presets'
+    > & {
+      settings?: Partial<AppState['settings']> & { doubleBlankValue?: number };
+      presets?: Array<MatchPreset & { doubleBlankValue?: number }>;
+    };
+    const isPreV5 = (parsed.version ?? 0) < 5;
     const startTab = parsed.settings?.defaultStartTab;
+    const rawTeamA = parsed.teams?.teamA?.name ?? fallback.teams.teamA.name;
+    const rawTeamB = parsed.teams?.teamB?.name ?? fallback.teams.teamB.name;
     return {
       ...fallback,
       ...parsed,
-      version: 4,
+      version: 5,
       teams: {
         teamA: {
           id: 'teamA',
-          name: parsed.teams?.teamA?.name ?? fallback.teams.teamA.name,
+          name:
+            isPreV5 && LEGACY_BUILTIN_NAMES.has(rawTeamA) ? '' : rawTeamA,
         },
         teamB: {
           id: 'teamB',
-          name: parsed.teams?.teamB?.name ?? fallback.teams.teamB.name,
+          name:
+            isPreV5 && LEGACY_BUILTIN_NAMES.has(rawTeamB) ? '' : rawTeamB,
         },
       },
       settings: {
         maxPoints: parsed.settings?.maxPoints ?? fallback.settings.maxPoints,
         dominoSet:
           parsed.settings?.dominoSet === 'double-9' ? 'double-9' : 'double-6',
-        doubleBlankValue:
-          typeof parsed.settings?.doubleBlankValue === 'number'
-            ? parsed.settings.doubleBlankValue
-            : 0,
-        tileOverrides: Array.isArray(parsed.settings?.tileOverrides)
-          ? parsed.settings.tileOverrides
-          : [],
+        tileOverrides: mergeLegacyDoubleBlank(
+          parsed.settings?.tileOverrides,
+          parsed.settings?.doubleBlankValue,
+        ),
         theme: parsed.settings?.theme === 'dark' ? 'dark' : 'light',
         language: parsed.settings?.language === 'es' ? 'es' : 'en',
         hapticsEnabled:
@@ -77,28 +115,42 @@ function hydrateState(raw: string | null): AppState {
         if (!Array.isArray(parsed.presets) || parsed.presets.length === 0) {
           return fallback.presets;
         }
-        const hydrated: MatchPreset[] = parsed.presets.map((p) => ({
-          id: p.id,
-          name: p.name,
-          description: p.description,
-          teamAName: p.teamAName,
-          teamBName: p.teamBName,
-          maxPoints: p.maxPoints,
-          dominoSet: p.dominoSet === 'double-9' ? ('double-9' as const) : ('double-6' as const),
-          doubleBlankValue:
-            typeof p.doubleBlankValue === 'number' ? p.doubleBlankValue : 0,
-          tileOverrides: Array.isArray(p.tileOverrides) ? p.tileOverrides : [],
-          defaultPolarity: p.defaultPolarity,
-          isBuiltIn: p.isBuiltIn,
-          shortcuts: Array.isArray(p.shortcuts)
-            ? p.shortcuts.map((s) => ({
-                id: s.id,
-                name: s.name,
-                points: s.points,
-                note: s.note,
-              }))
-            : [],
-        }));
+        const hydrated: MatchPreset[] = parsed.presets.map((p) => {
+          const teamAName =
+            isPreV5 && p.isBuiltIn && LEGACY_BUILTIN_NAMES.has(p.teamAName)
+              ? ''
+              : p.teamAName;
+          const teamBName =
+            isPreV5 && p.isBuiltIn && LEGACY_BUILTIN_NAMES.has(p.teamBName)
+              ? ''
+              : p.teamBName;
+          return {
+            id: p.id,
+            name: p.name,
+            description: p.description,
+            teamAName,
+            teamBName,
+            maxPoints: p.maxPoints,
+            dominoSet:
+              p.dominoSet === 'double-9'
+                ? ('double-9' as const)
+                : ('double-6' as const),
+            tileOverrides: mergeLegacyDoubleBlank(
+              p.tileOverrides,
+              p.doubleBlankValue,
+            ),
+            defaultPolarity: p.defaultPolarity,
+            isBuiltIn: p.isBuiltIn,
+            shortcuts: Array.isArray(p.shortcuts)
+              ? p.shortcuts.map((s) => ({
+                  id: s.id,
+                  name: s.name,
+                  points: s.points,
+                  note: s.note,
+                }))
+              : [],
+          };
+        });
         // Ensure Cuban Double-9 built-in preset appears when migrating older saved state
         const cuban = BUILT_IN_PRESETS.find((b) => b.id === 'preset-cuban');
         if (cuban && !hydrated.some((p) => p.id === cuban.id)) {

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { Translations } from '../lib/i18n';
+import { resolveTeamName, type Translations } from '../lib/i18n';
 import type { CompletedMatch, LanguageCode, RoundEntry, TeamConfig } from '../types';
 
 interface HistoryViewProps {
@@ -54,12 +54,15 @@ export function HistoryView({
     runningMap.set(r.id, { teamA: runA, teamB: runB });
   }
 
+  const teamAName = resolveTeamName(teams.teamA.name, 'teamA', t);
+  const teamBName = resolveTeamName(teams.teamB.name, 'teamB', t);
+
   const handleCopyCurrent = () => {
     const lines = [
-      `${t.appName}: ${teams.teamA.name} ${scores.teamA} – ${scores.teamB} ${teams.teamB.name}`,
+      `${t.appName}: ${teamAName} ${scores.teamA} – ${scores.teamB} ${teamBName}`,
       ...rounds.map(
         (r) =>
-          `#${r.roundNumber} ${teams[r.teamId].name} ${r.points >= 0 ? `+${r.points}` : r.points} (${r.label})`,
+          `#${r.roundNumber} ${resolveTeamName(teams[r.teamId].name, r.teamId, t)} ${r.points >= 0 ? `+${r.points}` : r.points} (${r.label})`,
       ),
     ];
     onCopySummary(lines.join('\n'));
@@ -113,7 +116,7 @@ export function HistoryView({
                   whiteSpace: 'nowrap',
                 }}
               >
-                {teams.teamA.name} / {teams.teamB.name}
+                {teamAName} / {teamBName}
               </div>
             </div>
 
@@ -145,7 +148,11 @@ export function HistoryView({
           ) : (
             <div className="list-card">
               {[...rounds].reverse().map((round) => {
-                const team = teams[round.teamId];
+                const teamName = resolveTeamName(
+                  teams[round.teamId].name,
+                  round.teamId,
+                  t,
+                );
                 const running = runningMap.get(round.id);
                 return (
                   <div key={round.id} className="list-row">
@@ -155,7 +162,7 @@ export function HistoryView({
                       </div>
                       <div className="list-row-meta">
                         <span className="tabular">#{round.roundNumber}</span>
-                        <span>{team.name}</span>
+                        <span>{teamName}</span>
                         <span className="tag">
                           {t.sourceLabel(round.source)}
                         </span>
@@ -218,19 +225,21 @@ export function HistoryView({
           ) : (
             <div className="list-card">
               {matchArchive.map((m) => {
-                const winner = m.winnerId === 'teamA' ? m.teamA : m.teamB;
+                const mTeamA = resolveTeamName(m.teamA.name, 'teamA', t);
+                const mTeamB = resolveTeamName(m.teamB.name, 'teamB', t);
+                const winnerName =
+                  m.winnerId === 'teamA' ? mTeamA : mTeamB;
                 return (
                   <div key={m.id} className="list-row">
                     <div className="list-row-main">
                       <div className="list-row-title tabular">
                         <span>
-                          {m.teamA.name} {m.teamAScore} – {m.teamBScore}{' '}
-                          {m.teamB.name}
+                          {mTeamA} {m.teamAScore} – {m.teamBScore} {mTeamB}
                         </span>
                       </div>
                       <div className="list-row-meta">
                         <span className="tag tag-solid">
-                          {winner.name} {t.wonSuffix}
+                          {winnerName} {t.wonSuffix}
                         </span>
                         <span>{m.presetName}</span>
                         <span>
@@ -244,7 +253,7 @@ export function HistoryView({
                       className="text-action-btn"
                       style={{ color: 'var(--color-muted-foreground)' }}
                       onClick={() => onDeleteArchivedMatch(m.id)}
-                      aria-label={`${t.delete} ${m.teamA.name} ${t.vs} ${m.teamB.name}`}
+                      aria-label={`${t.delete} ${mTeamA} ${t.vs} ${mTeamB}`}
                     >
                       {t.delete}
                     </button>

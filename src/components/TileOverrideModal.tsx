@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { createId } from '../data/defaults';
 import type { Translations } from '../lib/i18n';
 import { getMaxEndValue } from '../lib/tileRules';
+import { MiniDomino } from './MiniDomino';
 import type { DominoSet, TileOverrideRule } from '../types';
 
 interface TileOverrideModalProps {
@@ -141,9 +142,20 @@ export function TileOverrideModal({
               fontSize: 12.5,
               fontWeight: 600,
               color: 'var(--color-foreground)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
             }}
           >
-            {t.overrideTilePreview(hi, lo, hi + lo, Number.isFinite(parsedPts) ? parsedPts : 0)}
+            <MiniDomino a={hi} b={lo} size="md" />
+            <span>
+              {t.overrideTilePreview(
+                hi,
+                lo,
+                hi + lo,
+                Number.isFinite(parsedPts) ? parsedPts : 0,
+              )}
+            </span>
           </div>
 
           <div style={{ display: 'flex', gap: 8, marginTop: 2 }}>

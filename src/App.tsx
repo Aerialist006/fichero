@@ -13,14 +13,13 @@ import { TileOverrideModal } from './components/TileOverrideModal';
 import { VictoryModal } from './components/VictoryModal';
 import { cloneShortcuts, createDefaultState, createId } from './data/defaults';
 import { triggerHaptic } from './lib/haptics';
-import { getStrings } from './lib/i18n';
+import { getStrings, resolveTeamName } from './lib/i18n';
 import { loadAppState, saveAppState } from './lib/storage';
 import { canonicalTileKey, cloneTileOverrides } from './lib/tileRules';
 import type {
   AppSettings,
   AppState,
   CompletedMatch,
-  DominoSet,
   LanguageCode,
   MatchPreset,
   RoundEntry,
@@ -210,11 +209,16 @@ export default function App() {
         state.settings.hapticsEnabled,
         source === 'shortcut' ? [14, 24, 14] : 12,
       );
+      const teamLabel = resolveTeamName(
+        state.teams[teamId].name,
+        teamId,
+        t,
+      );
       showToast(
-        `${state.teams[teamId].name} ${points > 0 ? `+${points}` : points} · ${label}`,
+        `${teamLabel} ${points > 0 ? `+${points}` : points} · ${label}`,
       );
     },
-    [state.teams, state.settings.hapticsEnabled, showToast],
+    [state.teams, state.settings.hapticsEnabled, showToast, t],
   );
 
   const handleUndoLast = useCallback(() => {
@@ -306,7 +310,6 @@ export default function App() {
             ...prev.settings,
             maxPoints: updated.maxPoints,
             dominoSet: updated.dominoSet,
-            doubleBlankValue: updated.doubleBlankValue,
             tileOverrides: cloneTileOverrides(updated.tileOverrides),
             defaultPolarity:
               updated.defaultPolarity ?? prev.settings.defaultPolarity,
@@ -330,7 +333,6 @@ export default function App() {
           ...prev.settings,
           maxPoints: preset.maxPoints,
           dominoSet: preset.dominoSet,
-          doubleBlankValue: preset.doubleBlankValue,
           tileOverrides: cloneTileOverrides(preset.tileOverrides),
           defaultPolarity: preset.defaultPolarity ?? prev.settings.defaultPolarity,
           activePresetId: preset.id,
@@ -354,7 +356,6 @@ export default function App() {
           teamBName: prev.teams.teamB.name,
           maxPoints: prev.settings.maxPoints,
           dominoSet: prev.settings.dominoSet,
-          doubleBlankValue: prev.settings.doubleBlankValue,
           tileOverrides: cloneTileOverrides(prev.settings.tileOverrides),
           shortcuts: cloneShortcuts(prev.shortcuts),
           defaultPolarity: prev.settings.defaultPolarity,
@@ -728,7 +729,6 @@ export default function App() {
             teams={state.teams}
             activeTeamId={state.activeTeamId}
             dominoSet={state.settings.dominoSet}
-            doubleBlankValue={state.settings.doubleBlankValue}
             tileOverrides={state.settings.tileOverrides}
             defaultPolarity={state.settings.defaultPolarity}
             defaultSensitivity={state.settings.scannerSensitivity}
@@ -738,13 +738,6 @@ export default function App() {
             onSelectTeam={(teamId) =>
               setState((prev) => ({ ...prev, activeTeamId: teamId }))
             }
-            onChangeDominoSet={(dominoSet: DominoSet) => {
-              if (state.settings.activePresetId) {
-                handleUpdatePreset(state.settings.activePresetId, { dominoSet });
-              } else {
-                handleUpdateSettings({ dominoSet });
-              }
-            }}
             onCommitScan={(totalPoints, unitCount, mode, bonus) => {
               const label = bonus
                 ? mode === 'tiles'

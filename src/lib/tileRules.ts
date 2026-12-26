@@ -24,28 +24,17 @@ export function cloneTileOverrides(rules: TileOverrideRule[]): TileOverrideRule[
 export function computeTileScore(
   a: number,
   b: number,
-  doubleBlankValue: number,
   tileOverrides: TileOverrideRule[],
 ): { defaultPoints: number; finalPoints: number; overrideApplied: boolean } {
   const defaultPoints = a + b;
   const key = canonicalTileKey(a, b);
 
-  // Check explicit custom tile overrides first (allows overriding [0|0] or any [a|b])
   const matched = tileOverrides.find((r) => canonicalTileKey(r.a, r.b) === key);
   if (matched) {
     return {
       defaultPoints,
       finalPoints: matched.points,
       overrideApplied: matched.points !== defaultPoints,
-    };
-  }
-
-  // Dedicated double-blank [0|0] quick rule
-  if (a === 0 && b === 0 && doubleBlankValue !== 0) {
-    return {
-      defaultPoints: 0,
-      finalPoints: doubleBlankValue,
-      overrideApplied: true,
     };
   }
 
@@ -58,14 +47,12 @@ export function computeTileScore(
 
 export function recalculatePairedTiles(
   tiles: PairedDominoTile[],
-  doubleBlankValue: number,
   tileOverrides: TileOverrideRule[],
 ): PairedDominoTile[] {
   return tiles.map((tile) => {
     const score = computeTileScore(
       tile.endA.value,
       tile.endB.value,
-      doubleBlankValue,
       tileOverrides,
     );
     return {

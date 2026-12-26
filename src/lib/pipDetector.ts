@@ -4,11 +4,7 @@ import type { DetectedPip, PipDetectionResult, TilePolarity } from '../types';
 interface CandidateBlob {
   cx: number;
   cy: number;
-  area: number;
   radius: number;
-  aspectRatio: number;
-  fillFactor: number;
-  contrast: number;
   confidence: number;
 }
 
@@ -16,40 +12,77 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
-function buildGrayscaleAndIntegral(
+interface ColorIntegrals {
+  R: Uint8Array;
+  G: Uint8Array;
+  B: Uint8Array;
+  gray: Uint8Array;
+  sat: Uint8Array;
+  iiR: Float64Array;
+  iiG: Float64Array;
+  iiB: Float64Array;
+  iiL: Float64Array;
+}
+
+function buildColorIntegrals(
   data: Uint8ClampedArray,
   width: number,
   height: number,
-): { gray: Uint8Array; sat: Uint8Array; integral: Float64Array } {
+): ColorIntegrals {
   const count = width * height;
+  const R = new Uint8Array(count);
+  const G = new Uint8Array(count);
+  const B = new Uint8Array(count);
   const gray = new Uint8Array(count);
   const sat = new Uint8Array(count);
+
   const stride = width + 1;
-  const integral = new Float64Array(stride * (height + 1));
+  const sz = stride * (height + 1);
+  const iiR = new Float64Array(sz);
+  const iiG = new Float64Array(sz);
+  const iiB = new Float64Array(sz);
+  const iiL = new Float64Array(sz);
 
   for (let y = 0; y < height; y++) {
-    let rowSum = 0;
+    let sr = 0;
+    let sg = 0;
+    let sb = 0;
+    let sl = 0;
     const yOff = y * width;
     const iOff = (y + 1) * stride;
-    const prevOff = y * stride;
+    const pOff = y * stride;
     for (let x = 0; x < width; x++) {
-      const idx = (yOff + x) * 4;
-      const r = data[idx];
-      const g = data[idx + 1];
-      const b = data[idx + 2];
+      const p = (yOff + x) * 4;
+      const r = data[p];
+      const g = data[p + 1];
+      const b = data[p + 2];
       const lum = Math.round(r * 0.299 + g * 0.587 + b * 0.114);
-      gray[yOff + x] = lum;
-      sat[yOff + x] = Math.max(r, g, b) - Math.min(r, g, b);
-      rowSum += lum;
-      integral[iOff + x + 1] = integral[prevOff + x + 1] + rowSum;
+      const s = Math.max(r, g, b) - Math.min(r, g, b);
+
+      const idx = yOff + x;
+      R[idx] = r;
+      G[idx] = g;
+      B[idx] = b;
+      gray[idx] = lum;
+      sat[idx] = s;
+
+      sr += r;
+      sg += g;
+      sb += b;
+      sl += lum;
+
+      iiR[iOff + x + 1] = iiR[pOff + x + 1] + sr;
+      iiG[iOff + x + 1] = iiG[pOff + x + 1] + sg;
+      iiB[iOff + x + 1] = iiB[pOff + x + 1] + sb;
+      iiL[iOff + x + 1] = iiL[pOff + x + 1] + sl;
     }
   }
 
-  return { gray, sat, integral };
+  return { R, G, B, gray, sat, iiR, iiG, iiB, iiL };
 }
 
-function localMean(
-  integral: Float64Array,
+function boxMean(
+  ii: Float64Array,
   width: number,
   height: number,
   x: number,
@@ -62,28 +95,33 @@ function localMean(
   const y1 = y + radius >= height ? height - 1 : y + radius;
   const stride = width + 1;
   const area = (x1 - x0 + 1) * (y1 - y0 + 1);
-  const sum =
-    integral[(y1 + 1) * stride + (x1 + 1)] -
-    integral[y0 * stride + (x1 + 1)] -
-    integral[(y1 + 1) * stride + x0] +
-    integral[y0 * stride + x0];
-  return sum / area;
+  return (
+    (ii[(y1 + 1) * stride + (x1 + 1)] -
+      ii[y0 * stride + (x1 + 1)] -
+      ii[(y1 + 1) * stride + x0] +
+      ii[y0 * stride + x0]) /
+    area
+  );
 }
 
+/**
+ * Color-aware adaptive pip detector: combines grayscale luminance contrast
+ * with RGB Euclidean color distance so red, blue, green, yellow, and orange
+ * pips are detected as reliably as classic black pips.
+ */
 function detectForPolarity(
-  gray: Uint8Array,
-  sat: Uint8Array,
-  integral: Float64Array,
+  img: ColorIntegrals,
   width: number,
   height: number,
   polarity: 'dark-pips' | 'light-pips',
   sensitivity: number,
 ): { pips: CandidateBlob[]; contrastThreshold: number } {
+  const { R, G, B, gray, sat, iiR, iiG, iiB, iiL } = img;
   const minDim = Math.min(width, height);
-  // Adaptive window sized to capture a pip surrounded by tile face
-  const winRadius = clamp(Math.round(minDim * 0.055), 11, 30);
-  // Crisper contrast delta separates adjacent pips in dense 6-pip rows cleanly
-  const contrastThreshold = Math.round(50 - clamp(sensitivity, 0, 1) * 24);
+  const winRadius = clamp(Math.round(minDim * 0.06), 12, 32);
+  const lumThresh = Math.round(48 - clamp(sensitivity, 0, 1) * 24);
+  const colorDistThresh = 68 - clamp(sensitivity, 0, 1) * 32;
+
   const total = width * height;
   const mask = new Uint8Array(total);
 
@@ -91,26 +129,40 @@ function detectForPolarity(
     const rowOff = y * width;
     for (let x = 0; x < width; x++) {
       const idx = rowOff + x;
-      const g = gray[idx];
-      const mean = localMean(integral, width, height, x, y, winRadius);
+      const ml = boxMean(iiL, width, height, x, y, winRadius);
 
       if (polarity === 'dark-pips') {
-        // Dark pip sitting on brighter ivory/white tile face
-        if (mean > 105 && g < mean - contrastThreshold && g < mean * 0.65) {
-          mask[idx] = 1;
+        if (ml > 110) {
+          const l = gray[idx];
+          const isDark = l < ml - lumThresh && l < ml * 0.68;
+          let isColor = false;
+          if (!isDark && sat[idx] > 34) {
+            const mr = boxMean(iiR, width, height, x, y, winRadius);
+            const mg = boxMean(iiG, width, height, x, y, winRadius);
+            const mb = boxMean(iiB, width, height, x, y, winRadius);
+            const dist = Math.hypot(R[idx] - mr, G[idx] - mg, B[idx] - mb);
+            isColor = dist > colorDistThresh;
+          }
+          if (isDark || isColor) mask[idx] = 1;
         }
-      } else {
-        // Bright pip sitting on dark ebony/black tile face
-        if (mean < 165 && g > mean + contrastThreshold) {
-          mask[idx] = 1;
+      } else if (ml < 155) {
+        const l = gray[idx];
+        const isBright = l > ml + lumThresh;
+        let isColor = false;
+        if (!isBright && sat[idx] > 48) {
+          const mr = boxMean(iiR, width, height, x, y, winRadius);
+          const mg = boxMean(iiG, width, height, x, y, winRadius);
+          const mb = boxMean(iiB, width, height, x, y, winRadius);
+          const dist = Math.hypot(R[idx] - mr, G[idx] - mg, B[idx] - mb);
+          isColor = dist > colorDistThresh;
         }
+        if (isBright || isColor) mask[idx] = 1;
       }
     }
   }
 
-  // Pip geometric limits relative to image dimensions
-  const minRadius = Math.max(2.2, minDim * 0.008);
-  const maxRadius = minDim * 0.068;
+  const minRadius = Math.max(2.4, minDim * 0.009);
+  const maxRadius = minDim * 0.065;
   const minArea = Math.PI * minRadius * minRadius * 0.65;
   const maxArea = Math.PI * maxRadius * maxRadius * 1.25;
 
@@ -129,7 +181,9 @@ function detectForPolarity(
     let area = 0;
     let sumX = 0;
     let sumY = 0;
-    let sumGray = 0;
+    let sumR = 0;
+    let sumG = 0;
+    let sumB = 0;
     let minX = width;
     let maxX = 0;
     let minY = height;
@@ -144,7 +198,9 @@ function detectForPolarity(
       area++;
       sumX += cx;
       sumY += cy;
-      sumGray += gray[curr];
+      sumR += R[curr];
+      sumG += G[curr];
+      sumB += B[curr];
 
       if (cx < minX) minX = cx;
       if (cx > maxX) maxX = cx;
@@ -154,7 +210,6 @@ function detectForPolarity(
         touchesEdge = true;
       }
 
-      // 4-connected neighbors prevent diagonal speckle merging
       if (cx > 0 && mask[curr - 1] && !visited[curr - 1]) {
         visited[curr - 1] = 1;
         queue[tail++] = curr - 1;
@@ -178,96 +233,79 @@ function detectForPolarity(
     const bw = maxX - minX + 1;
     const bh = maxY - minY + 1;
     const aspectRatio = Math.max(bw, bh) / Math.max(1, Math.min(bw, bh));
-    if (aspectRatio > 1.85) continue; // Reject dividing lines & tile borders
+    if (aspectRatio > 1.75) continue;
 
     const fillFactor = area / (bw * bh);
-    // Filled circle has fillFactor ≈ π/4 (0.785); allow slight perspective/aliasing
-    if (fillFactor < 0.50 || fillFactor > 0.96) continue;
+    if (fillFactor < 0.52 || fillFactor > 0.96) continue;
 
     const cx = sumX / area;
     const cy = sumY / area;
     const radius = Math.sqrt(area / Math.PI);
-    const meanBlobGray = sumGray / area;
+    const br = sumR / area;
+    const bg = sumG / area;
+    const bb = sumB / area;
 
-    // Measure ring luminance + saturation around the blob to confirm it sits on a clean tile face
+    // Surrounding ring check in RGB color space (works for colored AND black pips!)
     const ringR = Math.max(radius * 1.9, radius + 3.5);
-    let ringSum = 0;
+    let ringLumSum = 0;
     let ringSatSum = 0;
+    let ringDistSum = 0;
     let ringCount = 0;
-    let ringSameSide = 0;
+    let ringDistinct = 0;
     for (let k = 0; k < 12; k++) {
       const ang = (k / 12) * Math.PI * 2;
       const rx = Math.round(cx + Math.cos(ang) * ringR);
       const ry = Math.round(cy + Math.sin(ang) * ringR);
       if (rx >= 0 && rx < width && ry >= 0 && ry < height) {
         const p = ry * width + rx;
-        const rg = gray[p];
-        ringSum += rg;
-        ringSatSum += sat[p];
         ringCount++;
-        if (
-          polarity === 'dark-pips'
-            ? rg > meanBlobGray + contrastThreshold * 0.65
-            : rg < meanBlobGray - contrastThreshold * 0.65
-        ) {
-          ringSameSide++;
-        }
+        ringLumSum += gray[p];
+        ringSatSum += sat[p];
+        const d = Math.hypot(R[p] - br, G[p] - bg, B[p] - bb);
+        ringDistSum += d;
+        if (d > colorDistThresh * 0.8) ringDistinct++;
       }
     }
-    if (ringCount < 8 || ringSameSide < Math.ceil(ringCount * 0.8)) continue;
 
-    const ringMean = ringSum / ringCount;
+    if (ringCount < 8 || ringDistinct < Math.ceil(ringCount * 0.66)) continue;
+
+    const ringMean = ringLumSum / ringCount;
     const avgSat = ringSatSum / ringCount;
-    const contrast =
-      polarity === 'dark-pips' ? ringMean - meanBlobGray : meanBlobGray - ringMean;
-    if (contrast < Math.max(contrastThreshold * 1.05, 42)) continue;
-    // Reject dark shadows on colored cloth or printed text on wooden boxes
-    if (polarity === 'dark-pips' && (ringMean < 145 || avgSat > 65)) continue;
+    const avgColorDist = ringDistSum / ringCount;
+    if (polarity === 'dark-pips' && (ringMean < 145 || avgSat > 70)) continue;
     if (polarity === 'light-pips' && ringMean > 110) continue;
 
-    // Circularity score peaks around fillFactor 0.785 & aspectRatio 1.0
     const shapeScore =
       clamp(1 - Math.abs(fillFactor - 0.785) * 1.6, 0, 1) *
       clamp(1 - (aspectRatio - 1) * 0.65, 0, 1);
-    const contrastScore = clamp(contrast / 130, 0, 1);
+    const contrastScore = clamp(avgColorDist / 190, 0, 1);
     const confidence = clamp(shapeScore * 0.6 + contrastScore * 0.4, 0, 1);
 
-    rawBlobs.push({
-      cx,
-      cy,
-      area,
-      radius,
-      aspectRatio,
-      fillFactor,
-      contrast,
-      confidence,
-    });
+    rawBlobs.push({ cx, cy, radius, confidence });
   }
 
-  // Size-consistency pruning: real domino pips on a flat spread share a similar radius
   let filtered = rawBlobs;
   if (rawBlobs.length >= 4) {
     const radii = rawBlobs.map((b) => b.radius).sort((a, b) => a - b);
     const medianR = radii[Math.floor(radii.length / 2)];
     filtered = rawBlobs.filter(
-      (b) => b.radius >= medianR * 0.48 && b.radius <= medianR * 1.85,
+      (b) => b.radius >= medianR * 0.55 && b.radius <= medianR * 1.65,
     );
   }
 
-  // Deduplicate blobs whose centers nearly overlap
+  // Merge overlapping/duplicate pip detections
   const merged: CandidateBlob[] = [];
   const sorted = [...filtered].sort((a, b) => b.confidence - a.confidence);
   for (const blob of sorted) {
-    const clash = merged.find((existing) => {
-      const dist = Math.hypot(existing.cx - blob.cx, existing.cy - blob.cy);
-      return dist < Math.max(existing.radius, blob.radius) * 1.2;
-    });
-    if (!clash) {
-      merged.push(blob);
-    }
+    const clash = merged.find(
+      (existing) =>
+        Math.hypot(existing.cx - blob.cx, existing.cy - blob.cy) <
+        Math.max(existing.radius, blob.radius) * 1.25,
+    );
+    if (!clash) merged.push(blob);
   }
 
-  return { pips: merged, contrastThreshold };
+  return { pips: merged, contrastThreshold: lumThresh };
 }
 
 function scoreCandidateSet(blobs: CandidateBlob[]): number {
@@ -277,16 +315,11 @@ function scoreCandidateSet(blobs: CandidateBlob[]): number {
   const meanR = radii.reduce((a, b) => a + b, 0) / radii.length;
   const variance =
     radii.reduce((acc, r) => acc + (r - meanR) * (r - meanR), 0) / radii.length;
-  const cv = meanR > 0 ? Math.sqrt(variance) / meanR : 1; // lower = more consistent pip sizes
+  const cv = meanR > 0 ? Math.sqrt(variance) / meanR : 1;
   const consistencyBonus = clamp(1 - cv * 1.5, 0, 1);
   return avgConf * 0.65 + consistencyBonus * 0.35 + Math.min(blobs.length, 24) * 0.015;
 }
 
-/**
- * Detects circular domino pips inside an ImageData snapshot using adaptive
- * local thresholding + connected-component shape analysis + ring contrast checks.
- * Runs fully offline inside Tauri WebView or any modern browser.
- */
 export function detectDominoPips(
   imageData: ImageData,
   polarity: TilePolarity = 'auto',
@@ -294,33 +327,20 @@ export function detectDominoPips(
 ): PipDetectionResult {
   const start = performance.now();
   const { width, height, data } = imageData;
-  const { gray, sat, integral } = buildGrayscaleAndIntegral(data, width, height);
+  const img = buildColorIntegrals(data, width, height);
 
   let chosenPolarity: 'dark-pips' | 'light-pips' =
     polarity === 'light-pips' ? 'light-pips' : 'dark-pips';
-  let result = detectForPolarity(
-    gray,
-    sat,
-    integral,
-    width,
-    height,
-    chosenPolarity,
-    sensitivity,
-  );
+  let result = detectForPolarity(img, width, height, chosenPolarity, sensitivity);
 
   if (polarity === 'auto') {
-    const lightAttempt = detectForPolarity(
-      gray,
-      sat,
-      integral,
-      width,
-      height,
-      'light-pips',
-      sensitivity,
-    );
+    const lightAttempt = detectForPolarity(img, width, height, 'light-pips', sensitivity);
     const darkScore = scoreCandidateSet(result.pips);
     const lightScore = scoreCandidateSet(lightAttempt.pips);
-    if (lightScore > darkScore + 0.05 || (result.pips.length === 0 && lightAttempt.pips.length > 0)) {
+    if (
+      lightScore > darkScore + 0.05 ||
+      (result.pips.length === 0 && lightAttempt.pips.length > 0)
+    ) {
       chosenPolarity = 'light-pips';
       result = lightAttempt;
     }
@@ -339,7 +359,7 @@ export function detectDominoPips(
   return {
     pips,
     tiles: [],
-    backend: 'web-cv',
+    backend: isTauriRuntime() ? 'rust-cv' : 'web-cv',
     modelLoaded: false,
     polarityUsed: chosenPolarity,
     width,
@@ -352,9 +372,8 @@ export function detectDominoPips(
 /**
  * Unified detector entry point:
  * - Inside Tauri: sends raw RGBA pixel bytes directly via binary IPC (zero Base64)
- *   to Rust `detect_dominoes_raw` (pure-Rust `tract-onnx` YOLO when model is bundled,
- *   otherwise native Rust Stage-2 adaptive pip detector).
- * - In Web Preview: falls back seamlessly to `detectDominoPips`.
+ *   to Rust `detect_dominoes_raw` (pure-Rust `tract-onnx` YOLO when bundled, or native Rust CV).
+ * - Outside Tauri: executes the identical color-aware detector directly in-browser.
  */
 export async function detectDominoesUnified(
   imageData: ImageData,
@@ -369,21 +388,16 @@ export async function detectDominoesUnified(
         imageData.data.byteOffset,
         imageData.data.byteLength,
       );
-      const result = await invoke<PipDetectionResult>(
-        'detect_dominoes_raw',
-        rawBytes,
-        {
-          headers: {
-            'x-width': String(imageData.width),
-            'x-height': String(imageData.height),
-            'x-polarity': polarity,
-            'x-sensitivity': String(sensitivity),
-          },
+      return await invoke<PipDetectionResult>('detect_dominoes_raw', rawBytes, {
+        headers: {
+          'x-width': String(imageData.width),
+          'x-height': String(imageData.height),
+          'x-polarity': polarity,
+          'x-sensitivity': String(sensitivity),
         },
-      );
-      return result;
+      });
     } catch {
-      // Fall back to client-side detector if native command fails
+      // Fallback transparently
     }
   }
   return detectDominoPips(imageData, polarity, sensitivity);
@@ -405,9 +419,7 @@ export function extractScaledImageData(
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) {
-    throw new Error('Could not acquire 2D canvas context');
-  }
+  if (!ctx) throw new Error('Could not acquire 2D canvas context');
   ctx.drawImage(source, 0, 0, w, h);
   return { canvas, imageData: ctx.getImageData(0, 0, w, h) };
 }
