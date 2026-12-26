@@ -69,6 +69,10 @@ export function ScannerView({
 
   const [hasSnapshot, setHasSnapshot] = useState(false);
   const [snapshotUrl, setSnapshotUrl] = useState<string | null>(null);
+  const [snapshotSize, setSnapshotSize] = useState<{
+    width: number;
+    height: number;
+  } | null>(null);
   const [snapshotLabel, setSnapshotLabel] = useState<string>('');
   const [polarity, setPolarity] = useState<TilePolarity>(defaultPolarity);
   const [sensitivity, setSensitivity] = useState<number>(defaultSensitivity);
@@ -120,6 +124,7 @@ export function ScannerView({
     setCameraError(null);
     setHasSnapshot(false);
     setSnapshotUrl(null);
+    setSnapshotSize(null);
     setDetection(null);
     setPips([]);
 
@@ -182,6 +187,7 @@ export function ScannerView({
       rawImageDataRef.current = imageData;
       const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
       setSnapshotUrl(dataUrl);
+      setSnapshotSize({ width: canvas.width, height: canvas.height });
       setSnapshotLabel(label);
       setHasSnapshot(true);
 
@@ -289,6 +295,7 @@ export function ScannerView({
     rawImageDataRef.current = null;
     setHasSnapshot(false);
     setSnapshotUrl(null);
+    setSnapshotSize(null);
     setDetection(null);
     setPips([]);
     setTiles([]);
@@ -351,8 +358,21 @@ export function ScannerView({
             style={{ display: cameraActive && !hasSnapshot ? 'block' : 'none' }}
           />
 
-          {hasSnapshot && snapshotUrl && (
-            <>
+          {hasSnapshot && snapshotUrl && snapshotSize && (
+            <div
+              className="scanner-snapshot-fit"
+              style={{
+                aspectRatio: `${snapshotSize.width} / ${snapshotSize.height}`,
+                width:
+                  snapshotSize.width / snapshotSize.height >= 4 / 3
+                    ? '100%'
+                    : 'auto',
+                height:
+                  snapshotSize.width / snapshotSize.height >= 4 / 3
+                    ? 'auto'
+                    : '100%',
+              }}
+            >
               <img
                 src={snapshotUrl}
                 alt={t.scanTitle}
@@ -414,7 +434,7 @@ export function ScannerView({
                   );
                 })}
               </div>
-            </>
+            </div>
           )}
 
           {cameraActive && !hasSnapshot && (

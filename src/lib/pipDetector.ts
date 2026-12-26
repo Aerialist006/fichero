@@ -20,9 +20,10 @@ function buildGrayscaleAndIntegral(
   data: Uint8ClampedArray,
   width: number,
   height: number,
-): { gray: Uint8Array; integral: Float64Array } {
+): { gray: Uint8Array; sat: Uint8Array; integral: Float64Array } {
   const count = width * height;
   const gray = new Uint8Array(count);
+  const sat = new Uint8Array(count);
   const stride = width + 1;
   const integral = new Float64Array(stride * (height + 1));
 
@@ -33,14 +34,18 @@ function buildGrayscaleAndIntegral(
     const prevOff = y * stride;
     for (let x = 0; x < width; x++) {
       const idx = (yOff + x) * 4;
-      const lum = Math.round(data[idx] * 0.299 + data[idx + 1] * 0.587 + data[idx + 2] * 0.114);
+      const r = data[idx];
+      const g = data[idx + 1];
+      const b = data[idx + 2];
+      const lum = Math.round(r * 0.299 + g * 0.587 + b * 0.114);
       gray[yOff + x] = lum;
+      sat[yOff + x] = Math.max(r, g, b) - Math.min(r, g, b);
       rowSum += lum;
       integral[iOff + x + 1] = integral[prevOff + x + 1] + rowSum;
     }
   }
 
-  return { gray, integral };
+  return { gray, sat, integral };
 }
 
 function localMean(
@@ -67,6 +72,7 @@ function localMean(
 
 function detectForPolarity(
   gray: Uint8Array,
+  sat: Uint8Array,
   integral: Float64Array,
   width: number,
   height: number,
@@ -76,8 +82,8 @@ function detectForPolarity(
   const minDim = Math.min(width, height);
   // Adaptive window sized to capture a pip surrounded by tile face
   const winRadius = clamp(Math.round(minDim * 0.055), 11, 30);
-  // Higher sensitivity => lower contrast delta required
-  const contrastThreshold = Math.round(42 - clamp(sensitivity, 0, 1) * 26); // 42 -> 16
+  // Crisper contrast delta separates adjacent pips in dense 6-pip rows cleanly
+  const contrastThreshold = Math.round(50 - clamp(sensitivity, 0, 1) * 24);
   const total = width * height;
   const mask = new Uint8Array(total);
 
@@ -90,12 +96,12 @@ function detectForPolarity(
 
       if (polarity === 'dark-pips') {
         // Dark pip sitting on brighter ivory/white tile face
-        if (mean > 72 && g < mean - contrastThreshold) {
+        if (mean > 105 && g < mean - contrastThreshold && g < mean * 0.65) {
           mask[idx] = 1;
         }
       } else {
         // Bright pip sitting on dark ebony/black tile face
-        if (mean < 175 && g > mean + contrastThreshold) {
+        if (mean < 165 && g > mean + contrastThreshold) {
           mask[idx] = 1;
         }
       }
@@ -176,47 +182,48 @@ function detectForPolarity(
 
     const fillFactor = area / (bw * bh);
     // Filled circle has fillFactor ≈ π/4 (0.785); allow slight perspective/aliasing
-    if (fillFactor < 0.48 || fillFactor > 0.96) continue;
+    if (fillFactor < 0.50 || fillFactor > 0.96) continue;
 
     const cx = sumX / area;
     const cy = sumY / area;
     const radius = Math.sqrt(area / Math.PI);
     const meanBlobGray = sumGray / area;
 
-    // Measure ring luminance around the blob to confirm it sits on a clean contrasting tile face
-    const ringR = Math.max(radius * 1.9, radius + 3);
+    // Measure ring luminance + saturation around the blob to confirm it sits on a clean tile face
+    const ringR = Math.max(radius * 1.9, radius + 3.5);
     let ringSum = 0;
+    let ringSatSum = 0;
     let ringCount = 0;
-    for (let k = 0; k < 12; k++) {
-      const ang = (k / 12) * Math.PI * 2;
-      const rx = Math.round(cx + Math.cos(ang) * ringR);
-      const ry = Math.round(cy + Math.sin(ang) * ringR);
-      if (rx >= 0 && rx < width && ry >= 0 && ry < height) {
-        ringSum += gray[ry * width + rx];
-        ringCount++;
-      }
-    }
-    if (ringCount < 6) continue;
-
-    const ringMean = ringSum / ringCount;
-    const contrast =
-      polarity === 'dark-pips' ? ringMean - meanBlobGray : meanBlobGray - ringMean;
-    if (contrast < contrastThreshold * 0.95) continue;
-
-    // Ensure the ring around the pip is actually tile surface (not half-background dark/bright edge)
     let ringSameSide = 0;
     for (let k = 0; k < 12; k++) {
       const ang = (k / 12) * Math.PI * 2;
       const rx = Math.round(cx + Math.cos(ang) * ringR);
       const ry = Math.round(cy + Math.sin(ang) * ringR);
       if (rx >= 0 && rx < width && ry >= 0 && ry < height) {
-        const rg = gray[ry * width + rx];
-        if (polarity === 'dark-pips' ? rg > meanBlobGray + contrastThreshold * 0.5 : rg < meanBlobGray - contrastThreshold * 0.5) {
+        const p = ry * width + rx;
+        const rg = gray[p];
+        ringSum += rg;
+        ringSatSum += sat[p];
+        ringCount++;
+        if (
+          polarity === 'dark-pips'
+            ? rg > meanBlobGray + contrastThreshold * 0.65
+            : rg < meanBlobGray - contrastThreshold * 0.65
+        ) {
           ringSameSide++;
         }
       }
     }
-    if (ringSameSide < Math.ceil(ringCount * 0.72)) continue;
+    if (ringCount < 8 || ringSameSide < Math.ceil(ringCount * 0.8)) continue;
+
+    const ringMean = ringSum / ringCount;
+    const avgSat = ringSatSum / ringCount;
+    const contrast =
+      polarity === 'dark-pips' ? ringMean - meanBlobGray : meanBlobGray - ringMean;
+    if (contrast < Math.max(contrastThreshold * 1.05, 42)) continue;
+    // Reject dark shadows on colored cloth or printed text on wooden boxes
+    if (polarity === 'dark-pips' && (ringMean < 145 || avgSat > 65)) continue;
+    if (polarity === 'light-pips' && ringMean > 110) continue;
 
     // Circularity score peaks around fillFactor 0.785 & aspectRatio 1.0
     const shapeScore =
@@ -287,12 +294,13 @@ export function detectDominoPips(
 ): PipDetectionResult {
   const start = performance.now();
   const { width, height, data } = imageData;
-  const { gray, integral } = buildGrayscaleAndIntegral(data, width, height);
+  const { gray, sat, integral } = buildGrayscaleAndIntegral(data, width, height);
 
   let chosenPolarity: 'dark-pips' | 'light-pips' =
     polarity === 'light-pips' ? 'light-pips' : 'dark-pips';
   let result = detectForPolarity(
     gray,
+    sat,
     integral,
     width,
     height,
@@ -303,6 +311,7 @@ export function detectDominoPips(
   if (polarity === 'auto') {
     const lightAttempt = detectForPolarity(
       gray,
+      sat,
       integral,
       width,
       height,
@@ -380,14 +389,16 @@ export async function detectDominoesUnified(
   return detectDominoPips(imageData, polarity, sensitivity);
 }
 
-/** Downscales a canvas/image source cleanly for fast mobile CV detection */
+/** Scales image source cleanly (upscales low-res thumbnails to 640px, downscales large photos to maxDimension) */
 export function extractScaledImageData(
   source: CanvasImageSource,
   srcWidth: number,
   srcHeight: number,
   maxDimension = 680,
 ): { canvas: HTMLCanvasElement; imageData: ImageData } {
-  const scale = Math.min(1, maxDimension / Math.max(srcWidth, srcHeight));
+  const maxSrc = Math.max(srcWidth, srcHeight);
+  const scale =
+    maxSrc < 560 ? 640 / Math.max(1, maxSrc) : Math.min(1, maxDimension / maxSrc);
   const w = Math.max(1, Math.round(srcWidth * scale));
   const h = Math.max(1, Math.round(srcHeight * scale));
   const canvas = document.createElement('canvas');

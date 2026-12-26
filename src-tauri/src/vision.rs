@@ -131,9 +131,10 @@ struct CandidateBlob {
     confidence: f32,
 }
 
-fn build_gray_and_integral(rgba: &[u8], w: usize, h: usize) -> (Vec<u8>, Vec<u64>) {
+fn build_gray_and_integral(rgba: &[u8], w: usize, h: usize) -> (Vec<u8>, Vec<u8>, Vec<u64>) {
     let count = w * h;
     let mut gray = vec![0u8; count];
+    let mut sat = vec![0u8; count];
     let stride = w + 1;
     let mut integral = vec![0u64; stride * (h + 1)];
 
@@ -144,15 +145,19 @@ fn build_gray_and_integral(rgba: &[u8], w: usize, h: usize) -> (Vec<u8>, Vec<u64
         let prev_off = y * stride;
         for x in 0..w {
             let p = (y_off + x) * 4;
-            let lum = (rgba[p] as u32 * 299 + rgba[p + 1] as u32 * 587 + rgba[p + 2] as u32 * 114) / 1000;
+            let r = rgba[p];
+            let gr = rgba[p + 1];
+            let b = rgba[p + 2];
+            let lum = (r as u32 * 299 + gr as u32 * 587 + b as u32 * 114) / 1000;
             let g = lum as u8;
             gray[y_off + x] = g;
+            sat[y_off + x] = r.max(gr).max(b) - r.min(gr).min(b);
             row_sum += g as u64;
             integral[i_off + x + 1] = integral[prev_off + x + 1] + row_sum;
         }
     }
 
-    (gray, integral)
+    (gray, sat, integral)
 }
 
 #[inline]
@@ -172,6 +177,7 @@ fn local_mean(integral: &[u64], w: usize, h: usize, x: usize, y: usize, radius: 
 
 fn detect_blobs_for_polarity(
     gray: &[u8],
+    sat: &[u8],
     integral: &[u64],
     w: usize,
     h: usize,
@@ -180,7 +186,7 @@ fn detect_blobs_for_polarity(
 ) -> (Vec<CandidateBlob>, u32) {
     let min_dim = w.min(h) as f32;
     let win_radius = (min_dim * 0.055).round().clamp(11.0, 30.0) as usize;
-    let contrast_threshold = (42.0 - sensitivity.clamp(0.0, 1.0) * 26.0).round() as u32;
+    let contrast_threshold = (50.0 - sensitivity.clamp(0.0, 1.0) * 24.0).round() as u32;
     let thresh = contrast_threshold as f32;
 
     let total = w * h;
@@ -192,10 +198,10 @@ fn detect_blobs_for_polarity(
             let g = gray[idx] as f32;
             let mean = local_mean(integral, w, h, x, y, win_radius);
             if dark_pips {
-                if mean > 72.0 && g < mean - thresh {
+                if mean > 105.0 && g < mean - thresh && g < mean * 0.65 {
                     mask[idx] = 1;
                 }
-            } else if mean < 175.0 && g > mean + thresh {
+            } else if mean < 165.0 && g > mean + thresh {
                 mask[idx] = 1;
             }
         }
@@ -279,7 +285,7 @@ fn detect_blobs_for_polarity(
         }
 
         let fill = area_f / (bw * bh);
-        if !(0.48..=0.96).contains(&fill) {
+        if !(0.50..=0.96).contains(&fill) {
             continue;
         }
 
@@ -288,8 +294,9 @@ fn detect_blobs_for_polarity(
         let radius = (area_f / std::f32::consts::PI).sqrt();
         let mean_blob = sum_gray / area_f;
 
-        let ring_r = (radius * 1.9).max(radius + 3.0);
+        let ring_r = (radius * 1.9).max(radius + 3.5);
         let mut ring_sum = 0.0f32;
+        let mut ring_sat_sum = 0.0f32;
         let mut ring_count = 0usize;
         let mut ring_same_side = 0usize;
         for k in 0..12 {
@@ -297,30 +304,39 @@ fn detect_blobs_for_polarity(
             let rx = (cx + ang.cos() * ring_r).round() as isize;
             let ry = (cy + ang.sin() * ring_r).round() as isize;
             if rx >= 0 && rx < w as isize && ry >= 0 && ry < h as isize {
-                let rg = gray[ry as usize * w + rx as usize] as f32;
+                let p = ry as usize * w + rx as usize;
+                let rg = gray[p] as f32;
                 ring_sum += rg;
+                ring_sat_sum += sat[p] as f32;
                 ring_count += 1;
                 let ok = if dark_pips {
-                    rg > mean_blob + thresh * 0.5
+                    rg > mean_blob + thresh * 0.65
                 } else {
-                    rg < mean_blob - thresh * 0.5
+                    rg < mean_blob - thresh * 0.65
                 };
                 if ok {
                     ring_same_side += 1;
                 }
             }
         }
-        if ring_count < 6 || ring_same_side < (ring_count * 72 + 99) / 100 {
+        if ring_count < 8 || ring_same_side < (ring_count * 80 + 99) / 100 {
             continue;
         }
 
         let ring_mean = ring_sum / ring_count as f32;
+        let avg_sat = ring_sat_sum / ring_count as f32;
         let contrast = if dark_pips {
             ring_mean - mean_blob
         } else {
             mean_blob - ring_mean
         };
-        if contrast < thresh * 0.95 {
+        if contrast < (thresh * 1.05).max(42.0) {
+            continue;
+        }
+        if dark_pips && (ring_mean < 145.0 || avg_sat > 65.0) {
+            continue;
+        }
+        if !dark_pips && ring_mean > 110.0 {
             continue;
         }
 
@@ -536,14 +552,14 @@ pub fn detect_from_rgba(
     }
 
     // Native Rust adaptive-threshold + ring-contrast pip detector
-    let (gray, integral) = build_gray_and_integral(rgba, w, h);
+    let (gray, sat, integral) = build_gray_and_integral(rgba, w, h);
     let mut use_dark = polarity != "light-pips";
     let (mut best_blobs, mut best_thresh) =
-        detect_blobs_for_polarity(&gray, &integral, w, h, use_dark, sensitivity);
+        detect_blobs_for_polarity(&gray, &sat, &integral, w, h, use_dark, sensitivity);
 
     if polarity == "auto" {
         let (light_blobs, light_thresh) =
-            detect_blobs_for_polarity(&gray, &integral, w, h, false, sensitivity);
+            detect_blobs_for_polarity(&gray, &sat, &integral, w, h, false, sensitivity);
         if score_set(&light_blobs) > score_set(&best_blobs) + 0.05
             || (best_blobs.is_empty() && !light_blobs.is_empty())
         {
