@@ -1,6 +1,8 @@
 import type { AppState, MatchPreset, ShortcutRule } from '../types';
+import { cloneTileOverrides } from '../lib/tileRules';
 
 export const MAX_POINTS_OPTIONS = [100, 150, 200, 300, 500];
+export const DOUBLE_BLANK_OPTIONS = [0, 10, 20, 25, 30];
 
 export const DOMINICAN_SHORTCUTS: ShortcutRule[] = [
   {
@@ -29,6 +31,27 @@ export const DOMINICAN_SHORTCUTS: ShortcutRule[] = [
   },
   {
     id: 'sc-trancado',
+    name: 'Trancado',
+    points: 25,
+    note: 'Bonus on a blocked game win',
+  },
+];
+
+export const CUBAN_SHORTCUTS: ShortcutRule[] = [
+  {
+    id: 'sc-cu-capicua',
+    name: 'Capicúa',
+    points: 30,
+    note: 'Final tile fits either open end',
+  },
+  {
+    id: 'sc-cu-pase',
+    name: 'Pase',
+    points: 10,
+    note: 'Opponent forced to pass',
+  },
+  {
+    id: 'sc-cu-trancado',
     name: 'Trancado',
     points: 25,
     note: 'Bonus on a blocked game win',
@@ -95,7 +118,24 @@ export const BUILT_IN_PRESETS: MatchPreset[] = [
     teamAName: 'Nosotros',
     teamBName: 'Ellos',
     maxPoints: 200,
+    dominoSet: 'double-6',
+    doubleBlankValue: 0,
+    tileOverrides: [],
     shortcuts: cloneShortcuts(DOMINICAN_SHORTCUTS),
+    defaultPolarity: 'auto',
+    isBuiltIn: true,
+  },
+  {
+    id: 'preset-cuban',
+    name: 'Cuban Double-9',
+    description: 'Cuban 55-tile set (ends 0–9)',
+    teamAName: 'Nosotros',
+    teamBName: 'Ellos',
+    maxPoints: 100,
+    dominoSet: 'double-9',
+    doubleBlankValue: 0,
+    tileOverrides: [],
+    shortcuts: cloneShortcuts(CUBAN_SHORTCUTS),
     defaultPolarity: 'auto',
     isBuiltIn: true,
   },
@@ -106,6 +146,9 @@ export const BUILT_IN_PRESETS: MatchPreset[] = [
     teamAName: 'Casa',
     teamBName: 'Visita',
     maxPoints: 200,
+    dominoSet: 'double-6',
+    doubleBlankValue: 0,
+    tileOverrides: [],
     shortcuts: cloneShortcuts(PR_SHORTCUTS),
     defaultPolarity: 'auto',
     isBuiltIn: true,
@@ -117,6 +160,9 @@ export const BUILT_IN_PRESETS: MatchPreset[] = [
     teamAName: 'Team A',
     teamBName: 'Team B',
     maxPoints: 100,
+    dominoSet: 'double-6',
+    doubleBlankValue: 0,
+    tileOverrides: [],
     shortcuts: cloneShortcuts(CASUAL_SHORTCUTS),
     defaultPolarity: 'auto',
     isBuiltIn: true,
@@ -126,7 +172,7 @@ export const BUILT_IN_PRESETS: MatchPreset[] = [
 export function createDefaultState(): AppState {
   const initialPreset = BUILT_IN_PRESETS[0];
   return {
-    version: 3,
+    version: 4,
     teams: {
       teamA: {
         id: 'teamA',
@@ -139,6 +185,9 @@ export function createDefaultState(): AppState {
     },
     settings: {
       maxPoints: initialPreset.maxPoints,
+      dominoSet: initialPreset.dominoSet,
+      doubleBlankValue: initialPreset.doubleBlankValue,
+      tileOverrides: cloneTileOverrides(initialPreset.tileOverrides),
       theme: 'light',
       language: 'en',
       hapticsEnabled: true,
@@ -152,6 +201,7 @@ export function createDefaultState(): AppState {
     shortcuts: cloneShortcuts(initialPreset.shortcuts),
     presets: BUILT_IN_PRESETS.map((p) => ({
       ...p,
+      tileOverrides: cloneTileOverrides(p.tileOverrides),
       shortcuts: cloneShortcuts(p.shortcuts),
     })),
     rounds: [],

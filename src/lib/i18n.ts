@@ -29,6 +29,7 @@ export interface Translations {
   pointsPlaceholder: string;
   pointsInputAria: (team: string) => string;
   addBtn: string;
+  addItemBtn: string;
   scanDominoes: string;
   cameraPhotoHint: string;
   undo: string;
@@ -79,6 +80,34 @@ export interface Translations {
   detectionSensitivity: string;
   detectorBackendLabel: string;
   debugSamplesLabel: string;
+  overlayModeEnds: string;
+  overlayModePips: string;
+  pairedTilesLabel: (n: number) => string;
+  tilesBreakdownHint: string;
+  addTileBtn: string;
+  editTileTitle: string;
+  endALabel: string;
+  endBLabel: string;
+  standardSumLabel: (pts: number) => string;
+  ruleOverrideTag: string;
+  noTilesFoundFallback: string;
+  dominoSetSection: string;
+  double6Label: string;
+  double6Hint: string;
+  double9Label: string;
+  double9Hint: string;
+  specialTileRulesSection: string;
+  doubleBlankLabel: string;
+  doubleBlankDesc: string;
+  customOverridesLabel: string;
+  addOverrideBtn: string;
+  noOverridesDesc: string;
+  overrideModalAddTitle: string;
+  overrideModalEditTitle: string;
+  overridePointsLabel: string;
+  overrideTilePreview: (a: number, b: number, defPts: number, pts: number) => string;
+  scanTilesLabel: (tilesCount: number) => string;
+  scanTilesComboLabel: (tilesCount: number, bonusName: string) => string;
 
   // History
   currentTab: (n: number) => string;
@@ -233,6 +262,7 @@ const EN: Translations = {
   pointsPlaceholder: 'Enter points...',
   pointsInputAria: (team) => `Points for ${team}`,
   addBtn: 'Add',
+  addItemBtn: 'Add',
   scanDominoes: 'Scan dominoes',
   cameraPhotoHint: 'Camera / photo →',
   undo: 'Undo',
@@ -287,6 +317,34 @@ const EN: Translations = {
   detectionSensitivity: 'Detection sensitivity',
   detectorBackendLabel: 'Engine',
   debugSamplesLabel: 'Debug sample photos (local only)',
+  overlayModeEnds: 'Ends',
+  overlayModePips: 'Pips',
+  pairedTilesLabel: (n) => `${n} ${n === 1 ? 'tile' : 'tiles'} paired`,
+  tilesBreakdownHint: 'Tap a tile below to edit its ends or remove it.',
+  addTileBtn: '+ Add tile',
+  editTileTitle: 'Edit tile',
+  endALabel: 'End A',
+  endBLabel: 'End B',
+  standardSumLabel: (pts) => `Standard sum: ${pts}`,
+  ruleOverrideTag: 'Rule',
+  noTilesFoundFallback: 'No paired tiles detected — showing raw pips. Tap + Add tile to enter manually.',
+  dominoSetSection: 'Domino set',
+  double6Label: 'Double-6',
+  double6Hint: 'Standard (0–6)',
+  double9Label: 'Double-9',
+  double9Hint: 'Cuban (0–9)',
+  specialTileRulesSection: 'Special tile rules',
+  doubleBlankLabel: 'Double blank [0|0]',
+  doubleBlankDesc: 'Custom point value for [0|0]',
+  customOverridesLabel: 'Custom tile overrides',
+  addOverrideBtn: '+ Add rule',
+  noOverridesDesc: 'No custom overrides. All other tiles count as A + B.',
+  overrideModalAddTitle: 'Add tile rule',
+  overrideModalEditTitle: 'Edit tile rule',
+  overridePointsLabel: 'Custom points',
+  overrideTilePreview: (a, b, defPts, pts) => `[${a}|${b}] normally ${defPts} → counts as ${pts}`,
+  scanTilesLabel: (n) => `Scan (${n} ${n === 1 ? 'tile' : 'tiles'})`,
+  scanTilesComboLabel: (n, bonusName) => `Scan (${n} ${n === 1 ? 'tile' : 'tiles'}) + ${bonusName}`,
 
   currentTab: (n) => `Current (${n})`,
   archiveTab: (n) => `Archive (${n})`,
@@ -439,6 +497,7 @@ const ES: Translations = {
   pointsPlaceholder: 'Ingresar puntos...',
   pointsInputAria: (team) => `Puntos para ${team}`,
   addBtn: 'Sumar',
+  addItemBtn: 'Añadir',
   scanDominoes: 'Escanear dominós',
   cameraPhotoHint: 'Cámara / foto →',
   undo: 'Deshacer',
@@ -495,6 +554,34 @@ const ES: Translations = {
   detectionSensitivity: 'Sensibilidad',
   detectorBackendLabel: 'Motor',
   debugSamplesLabel: 'Fotos de prueba (solo local)',
+  overlayModeEnds: 'Lados',
+  overlayModePips: 'Puntos',
+  pairedTilesLabel: (n) => `${n} ${n === 1 ? 'ficha' : 'fichas'}`,
+  tilesBreakdownHint: 'Toca una ficha para editar sus lados o quitarla.',
+  addTileBtn: '+ Añadir ficha',
+  editTileTitle: 'Editar ficha',
+  endALabel: 'Lado A',
+  endBLabel: 'Lado B',
+  standardSumLabel: (pts) => `Suma normal: ${pts}`,
+  ruleOverrideTag: 'Regla',
+  noTilesFoundFallback: 'No se emparejaron fichas — mostrando puntos sueltos. Toca + Añadir ficha.',
+  dominoSetSection: 'Juego de dominó',
+  double6Label: 'Doble 6',
+  double6Hint: 'Estándar (0–6)',
+  double9Label: 'Doble 9',
+  double9Hint: 'Cubano (0–9)',
+  specialTileRulesSection: 'Reglas especiales de fichas',
+  doubleBlankLabel: 'Doble blanco [0|0]',
+  doubleBlankDesc: 'Valor especial para [0|0]',
+  customOverridesLabel: 'Reglas personalizadas',
+  addOverrideBtn: '+ Añadir regla',
+  noOverridesDesc: 'Sin reglas extra. Las demás fichas suman A + B.',
+  overrideModalAddTitle: 'Nueva regla de ficha',
+  overrideModalEditTitle: 'Editar regla de ficha',
+  overridePointsLabel: 'Puntos personalizados',
+  overrideTilePreview: (a, b, defPts, pts) => `[${a}|${b}] normal ${defPts} → vale ${pts}`,
+  scanTilesLabel: (n) => `Escaneo (${n} ${n === 1 ? 'ficha' : 'fichas'})`,
+  scanTilesComboLabel: (n, bonusName) => `Escaneo (${n}) + ${bonusName}`,
 
   currentTab: (n) => `Actual (${n})`,
   archiveTab: (n) => `Archivo (${n})`,
@@ -626,6 +713,7 @@ export function getStrings(lang: LanguageCode): Translations {
 
 const ES_BUILTIN_NOTES: Record<string, string> = {
   'Standard 200-point table rules': 'Reglas estándar a 200 puntos',
+  'Cuban 55-tile set (ends 0–9)': 'Juego cubano de 55 fichas (lados 0–9)',
   'Chuchazo +100 and first-pass bonus': 'Chuchazo +100 y bono por primer pase',
   'Short game with simple bonuses': 'Partida rápida con bonos simples',
   'Fast table game with simple bonuses': 'Partida rápida con bonos simples',

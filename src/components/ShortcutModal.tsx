@@ -144,7 +144,7 @@ export function ShortcutModal({
               onClick={handleSave}
               disabled={!canSave}
             >
-              {initial ? t.saveChangesBtn : t.addBtn}
+              {initial ? t.saveChangesBtn : t.addItemBtn}
             </button>
           </div>
         </div>

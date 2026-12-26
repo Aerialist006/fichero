@@ -13,33 +13,49 @@ import {
   DEBUG_SAMPLE_PHOTOS,
   type DebugSamplePhoto,
 } from '../lib/debugConfig';
+import { pairDominoEnds } from '../lib/dominoTileDetector';
 import type { Translations } from '../lib/i18n';
 import {
   detectDominoesUnified,
   extractScaledImageData,
 } from '../lib/pipDetector';
+import {
+  computeTileScore,
+  formatTileLabel,
+  getMaxEndValue,
+  recalculatePairedTiles,
+  sumPairedTiles,
+} from '../lib/tileRules';
 import type {
   DetectedPip,
   DetectedTile,
+  DominoSet,
+  PairedDominoTile,
   PipDetectionResult,
   ShortcutRule,
   TeamConfig,
   TeamId,
+  TileOverrideRule,
   TilePolarity,
 } from '../types';
 
 interface ScannerViewProps {
   teams: { teamA: TeamConfig; teamB: TeamConfig };
   activeTeamId: TeamId;
+  dominoSet: DominoSet;
+  doubleBlankValue: number;
+  tileOverrides: TileOverrideRule[];
   defaultPolarity: TilePolarity;
   defaultSensitivity: number;
   shortcuts: ShortcutRule[];
   t: Translations;
   onClose: () => void;
   onSelectTeam: (teamId: TeamId) => void;
+  onChangeDominoSet: (set: DominoSet) => void;
   onCommitScan: (
     points: number,
-    pipCount: number,
+    unitCount: number,
+    mode: 'tiles' | 'pips',
     bonusShortcut: ShortcutRule | null,
   ) => void;
   onUpdateScannerPrefs: (polarity: TilePolarity, sensitivity: number) => void;
@@ -48,12 +64,16 @@ interface ScannerViewProps {
 export function ScannerView({
   teams,
   activeTeamId,
+  dominoSet,
+  doubleBlankValue,
+  tileOverrides,
   defaultPolarity,
   defaultSensitivity,
   shortcuts,
   t,
   onClose,
   onSelectTeam,
+  onChangeDominoSet,
   onCommitScan,
   onUpdateScannerPrefs,
 }: ScannerViewProps) {
@@ -78,11 +98,25 @@ export function ScannerView({
   const [sensitivity, setSensitivity] = useState<number>(defaultSensitivity);
   const [detection, setDetection] = useState<PipDetectionResult | null>(null);
   const [pips, setPips] = useState<DetectedPip[]>([]);
-  const [tiles, setTiles] = useState<DetectedTile[]>([]);
+  const [pairedTiles, setPairedTiles] = useState<PairedDominoTile[]>([]);
+  const [onnxTiles, setOnnxTiles] = useState<DetectedTile[]>([]);
+  const [overlayMode, setOverlayMode] = useState<'ends' | 'pips'>('ends');
+  const [selectedTileId, setSelectedTileId] = useState<string | null>(null);
   const [selectedBonusId, setSelectedBonusId] = useState<string | null>(null);
 
+  const maxEnd = getMaxEndValue(dominoSet);
+  const endValues = Array.from({ length: maxEnd + 1 }, (_, i) => i);
   const selectedBonus =
     shortcuts.find((s) => s.id === selectedBonusId) ?? null;
+  const selectedTile =
+    pairedTiles.find((tile) => tile.id === selectedTileId) ?? null;
+
+  // Keep tile scores synced if preset overrides or double-blank value change
+  useEffect(() => {
+    setPairedTiles((prev) =>
+      recalculatePairedTiles(prev, doubleBlankValue, tileOverrides),
+    );
+  }, [doubleBlankValue, tileOverrides]);
 
   const stopCamera = useCallback(() => {
     if (streamRef.current) {
@@ -111,14 +145,28 @@ export function ScannerView({
     };
   }, [stopCamera, onClose]);
 
-  const runDetection = useCallback(async (pol: TilePolarity, sens: number) => {
-    const imgData = rawImageDataRef.current;
-    if (!imgData) return;
-    const result = await detectDominoesUnified(imgData, pol, sens);
-    setDetection(result);
-    setPips(result.pips);
-    setTiles(result.tiles ?? []);
-  }, []);
+  const runDetection = useCallback(
+    async (pol: TilePolarity, sens: number, activeSet: DominoSet) => {
+      const imgData = rawImageDataRef.current;
+      if (!imgData) return;
+      const result = await detectDominoesUnified(imgData, pol, sens);
+      const paired = pairDominoEnds(
+        imgData,
+        result.pips,
+        result.polarityUsed,
+        activeSet,
+        doubleBlankValue,
+        tileOverrides,
+      );
+      setDetection(result);
+      setPips(result.pips);
+      setOnnxTiles(result.tiles ?? []);
+      setPairedTiles(paired);
+      setSelectedTileId(null);
+      setOverlayMode(paired.length > 0 || (result.tiles?.length ?? 0) > 0 ? 'ends' : 'pips');
+    },
+    [doubleBlankValue, tileOverrides],
+  );
 
   const startCamera = async () => {
     setCameraError(null);
@@ -127,6 +175,9 @@ export function ScannerView({
     setSnapshotSize(null);
     setDetection(null);
     setPips([]);
+    setPairedTiles([]);
+    setOnnxTiles([]);
+    setSelectedTileId(null);
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       setCameraError(t.cameraUnavailable);
@@ -196,11 +247,22 @@ export function ScannerView({
         polarity,
         sensitivity,
       );
+      const paired = pairDominoEnds(
+        imageData,
+        result.pips,
+        result.polarityUsed,
+        dominoSet,
+        doubleBlankValue,
+        tileOverrides,
+      );
       setDetection(result);
       setPips(result.pips);
-      setTiles(result.tiles ?? []);
+      setOnnxTiles(result.tiles ?? []);
+      setPairedTiles(paired);
+      setSelectedTileId(null);
+      setOverlayMode(paired.length > 0 || (result.tiles?.length ?? 0) > 0 ? 'ends' : 'pips');
     },
-    [polarity, sensitivity],
+    [polarity, sensitivity, dominoSet, doubleBlankValue, tileOverrides],
   );
 
   const captureFromVideo = () => {
@@ -236,13 +298,20 @@ export function ScannerView({
   const handlePolarityChange = (next: TilePolarity) => {
     setPolarity(next);
     onUpdateScannerPrefs(next, sensitivity);
-    if (hasSnapshot) runDetection(next, sensitivity);
+    if (hasSnapshot) runDetection(next, sensitivity, dominoSet);
   };
 
   const handleSensitivityChange = (next: number) => {
     setSensitivity(next);
     onUpdateScannerPrefs(polarity, next);
-    if (hasSnapshot) runDetection(polarity, next);
+    if (hasSnapshot) runDetection(polarity, next, dominoSet);
+  };
+
+  const handleDominoSetChange = (next: DominoSet) => {
+    onChangeDominoSet(next);
+    if (hasSnapshot) {
+      runDetection(polarity, sensitivity, next);
+    }
   };
 
   const handleOverlayClick = (e: MouseEvent<HTMLDivElement>) => {
@@ -251,6 +320,25 @@ export function ScannerView({
     const x = (e.clientX - rect.left) / rect.width;
     const y = (e.clientY - rect.top) / rect.height;
 
+    if (overlayMode === 'ends' && pairedTiles.length > 0) {
+      const hit = pairedTiles.find((tile) => {
+        const insideA =
+          x >= tile.endA.x &&
+          x <= tile.endA.x + tile.endA.width &&
+          y >= tile.endA.y &&
+          y <= tile.endA.y + tile.endA.height;
+        const insideB =
+          x >= tile.endB.x &&
+          x <= tile.endB.x + tile.endB.width &&
+          y >= tile.endB.y &&
+          y <= tile.endB.y + tile.endB.height;
+        return insideA || insideB;
+      });
+      setSelectedTileId(hit ? (hit.id === selectedTileId ? null : hit.id) : null);
+      return;
+    }
+
+    // Raw pip tap-to-add / tap-to-remove mode
     const hitIndex = pips.findIndex((p) => {
       const dist = Math.hypot(p.x - x, p.y - y);
       return dist < Math.max(p.r * 1.4, 0.042);
@@ -277,6 +365,58 @@ export function ScannerView({
     }
   };
 
+  const handleUpdateTileEnd = (tileId: string, which: 'A' | 'B', value: number) => {
+    setPairedTiles((prev) =>
+      prev.map((tile) => {
+        if (tile.id !== tileId) return tile;
+        const nextA = which === 'A' ? value : tile.endA.value;
+        const nextB = which === 'B' ? value : tile.endB.value;
+        const scored = computeTileScore(
+          nextA,
+          nextB,
+          doubleBlankValue,
+          tileOverrides,
+        );
+        return {
+          ...tile,
+          endA: { ...tile.endA, value: nextA },
+          endB: { ...tile.endB, value: nextB },
+          defaultPoints: scored.defaultPoints,
+          finalPoints: scored.finalPoints,
+          overrideApplied: scored.overrideApplied,
+        };
+      }),
+    );
+  };
+
+  const handleAddManualTile = () => {
+    const scored = computeTileScore(0, 0, doubleBlankValue, tileOverrides);
+    const newId = createId('manual-tile');
+    setPairedTiles((prev) => [
+      ...prev,
+      {
+        id: newId,
+        orientation: 'H',
+        endA: { id: `${newId}-a`, x: 0.4, y: 0.45, width: 0.1, height: 0.1, value: 0 },
+        endB: { id: `${newId}-b`, x: 0.5, y: 0.45, width: 0.1, height: 0.1, value: 0 },
+        dividerX: 0.5,
+        dividerY: 0.5,
+        defaultPoints: scored.defaultPoints,
+        finalPoints: scored.finalPoints,
+        overrideApplied: scored.overrideApplied,
+        confidence: 1,
+        manual: true,
+      },
+    ]);
+    setSelectedTileId(newId);
+    setOverlayMode('ends');
+  };
+
+  const handleRemoveTile = (tileId: string) => {
+    setPairedTiles((prev) => prev.filter((tile) => tile.id !== tileId));
+    if (selectedTileId === tileId) setSelectedTileId(null);
+  };
+
   const handleLoadDebugSample = (sample: DebugSamplePhoto) => {
     if (!DEBUG_SAMPLE_IMAGES) return;
     stopCamera();
@@ -298,16 +438,21 @@ export function ScannerView({
     setSnapshotSize(null);
     setDetection(null);
     setPips([]);
-    setTiles([]);
+    setPairedTiles([]);
+    setOnnxTiles([]);
+    setSelectedTileId(null);
     setSelectedBonusId(null);
   };
 
   const activeTeam = teams[activeTeamId];
-  const tilePipTotal = tiles.reduce((sum, tl) => sum + (tl.pipCount ?? 0), 0);
-  const baseCount =
-    detection?.backend === 'onnx' && tiles.length > 0 && tilePipTotal > 0
+  const usingPairedTiles = overlayMode === 'ends' && pairedTiles.length > 0;
+  const tilePipTotal = onnxTiles.reduce((sum, tl) => sum + (tl.pipCount ?? 0), 0);
+  const baseCount = usingPairedTiles
+    ? sumPairedTiles(pairedTiles)
+    : detection?.backend === 'onnx' && onnxTiles.length > 0 && tilePipTotal > 0
       ? tilePipTotal
       : pips.length;
+  const unitCount = usingPairedTiles ? pairedTiles.length : pips.length;
   const totalWithBonus = baseCount + (selectedBonus ? selectedBonus.points : 0);
 
   return (
@@ -326,7 +471,7 @@ export function ScannerView({
             onClose();
           }}
         >
-          <ArrowLeft size={16} />
+          <ArrowLeft size={16} aria-hidden="true" />
           <span>{t.backToTable}</span>
         </button>
         <span style={{ fontSize: 14, fontWeight: 700 }}>{t.scanTitle}</span>
@@ -335,7 +480,7 @@ export function ScannerView({
 
       <div className="view-scroll" style={{ paddingBottom: 28 }}>
         {/* Target Team Switcher */}
-        <div className="segmented two" style={{ marginBottom: 12 }}>
+        <div className="segmented two" style={{ marginBottom: 8 }}>
           {(['teamA', 'teamB'] as TeamId[]).map((id) => (
             <button
               key={id}
@@ -348,7 +493,27 @@ export function ScannerView({
           ))}
         </div>
 
-        {/* Camera / Snapshot Stage */}
+        {/* Domino Set Switcher (Standard Double-6 / Cuban Double-9) */}
+        <div className="segmented two" style={{ marginBottom: 12 }}>
+          <button
+            type="button"
+            className={`seg-btn ${dominoSet === 'double-6' ? 'active' : ''}`}
+            style={{ height: 32, fontSize: 12 }}
+            onClick={() => handleDominoSetChange('double-6')}
+          >
+            {t.double6Label} · {t.double6Hint}
+          </button>
+          <button
+            type="button"
+            className={`seg-btn ${dominoSet === 'double-9' ? 'active' : ''}`}
+            style={{ height: 32, fontSize: 12 }}
+            onClick={() => handleDominoSetChange('double-9')}
+          >
+            {t.double9Label} · {t.double9Hint}
+          </button>
+        </div>
+
+        {/* Camera / Snapshot Stage (exact natural aspect ratio for zero overlay drift!) */}
         <div className="scanner-stage">
           <video
             ref={videoRef}
@@ -385,54 +550,93 @@ export function ScannerView({
                 role="button"
                 aria-label={t.overlayAria}
               >
-                {tiles.map((tile, idx) => (
-                  <div
-                    key={`tile-${idx}`}
-                    style={{
-                      position: 'absolute',
-                      left: `${(tile.x - tile.width / 2) * 100}%`,
-                      top: `${(tile.y - tile.height / 2) * 100}%`,
-                      width: `${tile.width * 100}%`,
-                      height: `${tile.height * 100}%`,
-                      border: '2px solid #ffffff',
-                      boxShadow: '0 0 0 1px #09090b',
-                      pointerEvents: 'none',
-                    }}
-                  >
-                    <span
-                      style={{
-                        position: 'absolute',
-                        top: -18,
-                        left: 0,
-                        background: '#09090b',
-                        color: '#ffffff',
-                        fontSize: 10,
-                        fontWeight: 700,
-                        padding: '1px 5px',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      {tile.label}
-                    </span>
-                  </div>
-                ))}
-                {pips.map((pip, index) => {
-                  const sizePct = Math.max(pip.r * 2.1 * 100, 4.4);
-                  return (
+                {overlayMode === 'ends' &&
+                  pairedTiles
+                    .filter((tile) => !tile.manual)
+                    .map((tile) => {
+                      const isSelected = tile.id === selectedTileId;
+                      return (
+                        <div key={tile.id}>
+                          {/* End A bounding box */}
+                          <div
+                            className={`end-box-overlay ${isSelected ? 'selected' : ''}`}
+                            style={{
+                              left: `${tile.endA.x * 100}%`,
+                              top: `${tile.endA.y * 100}%`,
+                              width: `${tile.endA.width * 100}%`,
+                              height: `${tile.endA.height * 100}%`,
+                            }}
+                          >
+                            <span className="end-value-badge tabular">
+                              {tile.endA.value}
+                            </span>
+                          </div>
+                          {/* End B bounding box */}
+                          <div
+                            className={`end-box-overlay ${isSelected ? 'selected' : ''}`}
+                            style={{
+                              left: `${tile.endB.x * 100}%`,
+                              top: `${tile.endB.y * 100}%`,
+                              width: `${tile.endB.width * 100}%`,
+                              height: `${tile.endB.height * 100}%`,
+                            }}
+                          >
+                            <span className="end-value-badge tabular">
+                              {tile.endB.value}
+                            </span>
+                          </div>
+                          {/* Subtle divider pairing bar linking both ends */}
+                          <div
+                            className="tile-pair-line"
+                            style={{
+                              left: `${tile.dividerX * 100}%`,
+                              top: `${tile.dividerY * 100}%`,
+                              width:
+                                tile.orientation === 'V' ? '20px' : '3px',
+                              height:
+                                tile.orientation === 'V' ? '3px' : '20px',
+                            }}
+                          />
+                        </div>
+                      );
+                    })}
+
+                {overlayMode === 'ends' &&
+                  onnxTiles.map((tile, idx) => (
                     <div
-                      key={pip.id}
-                      className={`pip-marker ${pip.manual ? 'manual' : ''}`}
+                      key={`onnx-${idx}`}
+                      className="end-box-overlay"
                       style={{
-                        left: `${pip.x * 100}%`,
-                        top: `${pip.y * 100}%`,
-                        width: `${sizePct}%`,
-                        aspectRatio: '1 / 1',
+                        left: `${(tile.x - tile.width / 2) * 100}%`,
+                        top: `${(tile.y - tile.height / 2) * 100}%`,
+                        width: `${tile.width * 100}%`,
+                        height: `${tile.height * 100}%`,
                       }}
                     >
-                      {index + 1}
+                      <span className="end-value-badge tabular">
+                        {tile.label}
+                      </span>
                     </div>
-                  );
-                })}
+                  ))}
+
+                {overlayMode === 'pips' &&
+                  pips.map((pip, index) => {
+                    const sizePct = Math.max(pip.r * 2.1 * 100, 4.4);
+                    return (
+                      <div
+                        key={pip.id}
+                        className={`pip-marker ${pip.manual ? 'manual' : ''}`}
+                        style={{
+                          left: `${pip.x * 100}%`,
+                          top: `${pip.y * 100}%`,
+                          width: `${sizePct}%`,
+                          aspectRatio: '1 / 1',
+                        }}
+                      >
+                        {index + 1}
+                      </div>
+                    );
+                  })}
               </div>
             </div>
           )}
@@ -528,9 +732,28 @@ export function ScannerView({
           />
         </div>
 
-        {/* Detection Result */}
+        {/* Detection Result & Overlay Mode Toggle */}
         {hasSnapshot && (
           <>
+            <div className="segmented two" style={{ marginTop: 12 }}>
+              <button
+                type="button"
+                className={`seg-btn ${overlayMode === 'ends' ? 'active' : ''}`}
+                style={{ height: 32, fontSize: 12 }}
+                onClick={() => setOverlayMode('ends')}
+              >
+                {t.overlayModeEnds} ({pairedTiles.length})
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${overlayMode === 'pips' ? 'active' : ''}`}
+                style={{ height: 32, fontSize: 12 }}
+                onClick={() => setOverlayMode('pips')}
+              >
+                {t.overlayModePips} ({pips.length})
+              </button>
+            </div>
+
             <div className="scan-result-bar">
               <div style={{ minWidth: 0 }}>
                 <div
@@ -546,9 +769,11 @@ export function ScannerView({
                   }}
                 >
                   {snapshotLabel || t.liveCaptureLabel} ·{' '}
-                  {detection?.polarityUsed === 'light-pips'
-                    ? t.lightPips
-                    : t.darkPips}
+                  {usingPairedTiles
+                    ? t.pairedTilesLabel(pairedTiles.length)
+                    : detection?.polarityUsed === 'light-pips'
+                      ? t.lightPips
+                      : t.darkPips}
                   {detection ? ` · ${detection.processingMs}ms` : ''}
                 </div>
                 <div
@@ -575,54 +800,214 @@ export function ScannerView({
                           selectedBonus.points,
                           selectedBonus.name,
                         )
-                      : t.pipsDetected}
+                      : usingPairedTiles
+                        ? 'pts'
+                        : t.pipsDetected}
                   </span>
                 </div>
               </div>
 
-              <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                <button
-                  type="button"
-                  className="step-btn"
-                  onClick={() => setPips((prev) => prev.slice(0, -1))}
-                  disabled={pips.length === 0}
-                  aria-label={t.removeOnePipAria}
-                >
-                  −
-                </button>
-                <button
-                  type="button"
-                  className="step-btn"
-                  onClick={() =>
-                    setPips((prev) => [
-                      ...prev,
-                      {
-                        id: createId('manual-pip'),
-                        x: 0.5,
-                        y: 0.5,
-                        r: 0.025,
-                        confidence: 1,
-                        manual: true,
-                      },
-                    ])
-                  }
-                  aria-label={t.addOnePipAria}
-                >
-                  +
-                </button>
-              </div>
+              {!usingPairedTiles && (
+                <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    className="step-btn"
+                    onClick={() => setPips((prev) => prev.slice(0, -1))}
+                    disabled={pips.length === 0}
+                    aria-label={t.removeOnePipAria}
+                  >
+                    −
+                  </button>
+                  <button
+                    type="button"
+                    className="step-btn"
+                    onClick={() =>
+                      setPips((prev) => [
+                        ...prev,
+                        {
+                          id: createId('manual-pip'),
+                          x: 0.5,
+                          y: 0.5,
+                          r: 0.025,
+                          confidence: 1,
+                          manual: true,
+                        },
+                      ])
+                    }
+                    aria-label={t.addOnePipAria}
+                  >
+                    +
+                  </button>
+                </div>
+              )}
             </div>
 
-            <div
-              style={{
-                fontSize: 11.5,
-                color: 'var(--color-muted-foreground)',
-                marginTop: 6,
-                lineHeight: 1.4,
-              }}
-            >
-              {t.tapMarkerHint}
+            {/* Compact Paired Tile Breakdown */}
+            <div style={{ marginTop: 12 }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  marginBottom: 8,
+                }}
+              >
+                <span className="section-label">
+                  {t.pairedTilesLabel(pairedTiles.length)}
+                </span>
+                <button
+                  type="button"
+                  className="text-action-btn"
+                  onClick={handleAddManualTile}
+                >
+                  {t.addTileBtn}
+                </button>
+              </div>
+
+              {pairedTiles.length === 0 ? (
+                <div
+                  style={{
+                    fontSize: 12,
+                    color: 'var(--color-muted-foreground)',
+                    lineHeight: 1.4,
+                  }}
+                >
+                  {t.noTilesFoundFallback}
+                </div>
+              ) : (
+                <>
+                  <div className="tile-breakdown-grid">
+                    {pairedTiles.map((tile) => {
+                      const isSel = tile.id === selectedTileId;
+                      return (
+                        <button
+                          key={tile.id}
+                          type="button"
+                          className={`tile-chip tabular ${isSel ? 'selected' : ''} ${tile.overrideApplied ? 'override' : ''}`}
+                          onClick={() =>
+                            setSelectedTileId(isSel ? null : tile.id)
+                          }
+                        >
+                          <span>
+                            {formatTileLabel(tile.endA.value, tile.endB.value)}
+                          </span>
+                          <span className="tile-chip-pts">
+                            {tile.finalPoints}
+                            {tile.overrideApplied ? '*' : ''}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div
+                    style={{
+                      fontSize: 11.5,
+                      color: 'var(--color-muted-foreground)',
+                      marginTop: 6,
+                    }}
+                  >
+                    {overlayMode === 'ends'
+                      ? t.tilesBreakdownHint
+                      : t.tapMarkerHint}
+                  </div>
+                </>
+              )}
             </div>
+
+            {/* Minimal Inline Editor for Selected Paired Tile */}
+            {selectedTile && (
+              <div
+                className="surface-padded"
+                style={{
+                  marginTop: 10,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                  borderColor: 'var(--color-border-strong)',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                  }}
+                >
+                  <span style={{ fontSize: 13, fontWeight: 700 }} className="tabular">
+                    {t.editTileTitle}:{' '}
+                    {formatTileLabel(
+                      selectedTile.endA.value,
+                      selectedTile.endB.value,
+                    )}{' '}
+                    = {selectedTile.finalPoints} pts
+                    {selectedTile.overrideApplied && (
+                      <span className="tag" style={{ marginLeft: 6 }}>
+                        {t.ruleOverrideTag}
+                      </span>
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    className="text-action-btn"
+                    style={{ color: 'var(--color-destructive)' }}
+                    onClick={() => handleRemoveTile(selectedTile.id)}
+                  >
+                    {t.remove}
+                  </button>
+                </div>
+
+                <div>
+                  <div className="field-label" style={{ marginBottom: 5 }}>
+                    {t.endALabel}
+                  </div>
+                  <div className="chip-row">
+                    {endValues.map((v) => (
+                      <button
+                        key={`sel-a-${v}`}
+                        type="button"
+                        className={`chip tabular ${selectedTile.endA.value === v ? 'active' : ''}`}
+                        style={{ minWidth: 32, justifyContent: 'center', padding: '0 6px', minHeight: 30 }}
+                        onClick={() => handleUpdateTileEnd(selectedTile.id, 'A', v)}
+                      >
+                        {v}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="field-label" style={{ marginBottom: 5 }}>
+                    {t.endBLabel}
+                  </div>
+                  <div className="chip-row">
+                    {endValues.map((v) => (
+                      <button
+                        key={`sel-b-${v}`}
+                        type="button"
+                        className={`chip tabular ${selectedTile.endB.value === v ? 'active' : ''}`}
+                        style={{ minWidth: 32, justifyContent: 'center', padding: '0 6px', minHeight: 30 }}
+                        onClick={() => handleUpdateTileEnd(selectedTile.id, 'B', v)}
+                      >
+                        {v}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {selectedTile.overrideApplied && (
+                  <div
+                    className="tabular"
+                    style={{
+                      fontSize: 11.5,
+                      color: 'var(--color-muted-foreground)',
+                    }}
+                  >
+                    {t.standardSumLabel(selectedTile.defaultPoints)}
+                  </div>
+                )}
+              </div>
+            )}
 
             {shortcuts.length > 0 && (
               <div style={{ marginTop: 14 }}>
@@ -664,7 +1049,12 @@ export function ScannerView({
                 type="button"
                 className="btn-primary"
                 onClick={() => {
-                  onCommitScan(totalWithBonus, baseCount, selectedBonus);
+                  onCommitScan(
+                    totalWithBonus,
+                    unitCount,
+                    usingPairedTiles ? 'tiles' : 'pips',
+                    selectedBonus,
+                  );
                   handleClearSnapshot();
                   onClose();
                 }}
@@ -697,7 +1087,7 @@ export function ScannerView({
               <button
                 type="button"
                 className="text-action-btn"
-                onClick={() => runDetection(polarity, sensitivity)}
+                onClick={() => runDetection(polarity, sensitivity, dominoSet)}
               >
                 {t.rescan}
               </button>
@@ -771,7 +1161,7 @@ export function ScannerView({
           )}
         </div>
 
-        {/* Debug-only local sample photos (hidden & excluded from git when VITE_DEBUG_SAMPLES !== 'true') */}
+        {/* Debug-only local sample photos */}
         {DEBUG_SAMPLE_IMAGES && DEBUG_SAMPLE_PHOTOS.length > 0 && (
           <div style={{ marginTop: 16 }}>
             <div className="section-label" style={{ marginBottom: 8 }}>

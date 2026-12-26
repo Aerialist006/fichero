@@ -1,7 +1,14 @@
 import { ArrowLeft } from 'lucide-react';
-import { MAX_POINTS_OPTIONS } from '../data/defaults';
+import { DOUBLE_BLANK_OPTIONS, MAX_POINTS_OPTIONS } from '../data/defaults';
 import { localizeBuiltInNote, type Translations } from '../lib/i18n';
-import type { LanguageCode, MatchPreset, ShortcutRule } from '../types';
+import { formatTileLabel } from '../lib/tileRules';
+import type {
+  DominoSet,
+  LanguageCode,
+  MatchPreset,
+  ShortcutRule,
+  TileOverrideRule,
+} from '../types';
 
 interface PresetConfigViewProps {
   preset: MatchPreset;
@@ -14,10 +21,13 @@ interface PresetConfigViewProps {
   onAddShortcut: () => void;
   onEditShortcut: (shortcut: ShortcutRule) => void;
   onDeleteShortcut: (shortcutId: string) => void;
+  onAddTileOverride: () => void;
+  onEditTileOverride: (rule: TileOverrideRule) => void;
+  onDeleteTileOverride: (ruleId: string) => void;
   onDeletePreset: () => void;
 }
 
-/** Screen 2 of Rules flow: preset configuration (app-level preferences live in Settings) */
+/** Screen 2 of Rules flow: preset configuration (teams, max pts, set, special tile rules, shortcuts) */
 export function PresetConfigView({
   preset,
   isActive,
@@ -29,6 +39,9 @@ export function PresetConfigView({
   onAddShortcut,
   onEditShortcut,
   onDeleteShortcut,
+  onAddTileOverride,
+  onEditTileOverride,
+  onDeleteTileOverride,
   onDeletePreset,
 }: PresetConfigViewProps) {
   return (
@@ -165,6 +178,157 @@ export function PresetConfigView({
               onUpdatePreset({ maxPoints: parsed });
             }}
           />
+        </div>
+      </div>
+
+      {/* Domino Set (Standard Double-6 / Cuban Double-9) */}
+      <div className="section-header">
+        <span className="section-label">{t.dominoSetSection}</span>
+      </div>
+      <div className="surface-padded">
+        <div className="segmented two">
+          {(
+            [
+              { id: 'double-6', title: t.double6Label, hint: t.double6Hint },
+              { id: 'double-9', title: t.double9Label, hint: t.double9Hint },
+            ] as { id: DominoSet; title: string; hint: string }[]
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              className={`seg-btn ${preset.dominoSet === opt.id ? 'active' : ''}`}
+              style={{ height: 48, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 1 }}
+              onClick={() => onUpdatePreset({ dominoSet: opt.id })}
+            >
+              <span style={{ fontSize: 13, fontWeight: 700 }}>{opt.title}</span>
+              <span style={{ fontSize: 10.5, opacity: 0.78 }}>{opt.hint}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Special Tile Rules (Double-Blank [0|0] + Custom Overrides) */}
+      <div className="section-header">
+        <span className="section-label">{t.specialTileRulesSection}</span>
+        <button
+          type="button"
+          className="text-action-btn"
+          onClick={onAddTileOverride}
+        >
+          {t.addOverrideBtn}
+        </button>
+      </div>
+      <div
+        className="surface-padded"
+        style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
+      >
+        <div>
+          <div style={{ fontSize: 13.5, fontWeight: 600 }}>
+            {t.doubleBlankLabel}
+          </div>
+          <div
+            style={{
+              fontSize: 12,
+              color: 'var(--color-muted-foreground)',
+              marginBottom: 9,
+            }}
+          >
+            {t.doubleBlankDesc}
+          </div>
+          <div className="chip-row" style={{ marginBottom: 8 }}>
+            {DOUBLE_BLANK_OPTIONS.map((val) => (
+              <button
+                key={`db-${val}`}
+                type="button"
+                className={`chip tabular ${preset.doubleBlankValue === val ? 'active' : ''}`}
+                onClick={() => onUpdatePreset({ doubleBlankValue: val })}
+              >
+                {val}
+              </button>
+            ))}
+          </div>
+          <input
+            type="number"
+            min={0}
+            max={999}
+            aria-label={t.doubleBlankLabel}
+            className="text-input tabular"
+            value={preset.doubleBlankValue}
+            onChange={(e) => {
+              const parsed = Math.max(
+                0,
+                Math.min(999, Math.round(Number(e.target.value) || 0)),
+              );
+              onUpdatePreset({ doubleBlankValue: parsed });
+            }}
+          />
+        </div>
+
+        <div
+          style={{
+            borderTop: '1px solid var(--color-border)',
+            paddingTop: 12,
+          }}
+        >
+          <div
+            style={{
+              fontSize: 12,
+              fontWeight: 600,
+              color: 'var(--color-muted-foreground)',
+              marginBottom: 8,
+            }}
+          >
+            {t.customOverridesLabel} ({preset.tileOverrides.length})
+          </div>
+          {preset.tileOverrides.length === 0 ? (
+            <div
+              style={{
+                fontSize: 12.5,
+                color: 'var(--color-muted-foreground)',
+                lineHeight: 1.4,
+              }}
+            >
+              {t.noOverridesDesc}
+            </div>
+          ) : (
+            <div className="list-card">
+              {preset.tileOverrides.map((rule) => (
+                <div key={rule.id} className="list-row">
+                  <div className="list-row-main">
+                    <div className="list-row-title tabular">
+                      <span>{formatTileLabel(rule.a, rule.b)}</span>
+                      <span
+                        style={{
+                          fontWeight: 700,
+                          fontSize: 13,
+                          color: 'var(--color-muted-foreground)',
+                        }}
+                      >
+                        → {rule.points} pts
+                      </span>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      className="text-action-btn"
+                      onClick={() => onEditTileOverride(rule)}
+                    >
+                      {t.edit}
+                    </button>
+                    <button
+                      type="button"
+                      className="text-action-btn"
+                      style={{ color: 'var(--color-destructive)' }}
+                      onClick={() => onDeleteTileOverride(rule.id)}
+                    >
+                      {t.delete}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 

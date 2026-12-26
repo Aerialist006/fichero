@@ -1,5 +1,6 @@
-import type { AppState } from '../types';
-import { createDefaultState } from '../data/defaults';
+import type { AppState, MatchPreset } from '../types';
+import { BUILT_IN_PRESETS, createDefaultState } from '../data/defaults';
+import { cloneTileOverrides } from './tileRules';
 
 const STORAGE_KEY = 'fichero_app_state_v1';
 
@@ -18,10 +19,11 @@ function hydrateState(raw: string | null): AppState {
   if (!raw) return fallback;
   try {
     const parsed = JSON.parse(raw) as Partial<AppState>;
+    const startTab = parsed.settings?.defaultStartTab;
     return {
       ...fallback,
       ...parsed,
-      version: 3,
+      version: 4,
       teams: {
         teamA: {
           id: 'teamA',
@@ -34,6 +36,15 @@ function hydrateState(raw: string | null): AppState {
       },
       settings: {
         maxPoints: parsed.settings?.maxPoints ?? fallback.settings.maxPoints,
+        dominoSet:
+          parsed.settings?.dominoSet === 'double-9' ? 'double-9' : 'double-6',
+        doubleBlankValue:
+          typeof parsed.settings?.doubleBlankValue === 'number'
+            ? parsed.settings.doubleBlankValue
+            : 0,
+        tileOverrides: Array.isArray(parsed.settings?.tileOverrides)
+          ? parsed.settings.tileOverrides
+          : [],
         theme: parsed.settings?.theme === 'dark' ? 'dark' : 'light',
         language: parsed.settings?.language === 'es' ? 'es' : 'en',
         hapticsEnabled:
@@ -42,10 +53,7 @@ function hydrateState(raw: string | null): AppState {
           parsed.settings?.confirmBeforeReset ??
           fallback.settings.confirmBeforeReset,
         defaultStartTab:
-          parsed.settings?.defaultStartTab === 'history' ||
-          parsed.settings?.defaultStartTab === 'rules'
-            ? parsed.settings.defaultStartTab
-            : 'table',
+          startTab === 'history' || startTab === 'rules' ? startTab : 'table',
         defaultPolarity:
           parsed.settings?.defaultPolarity ?? fallback.settings.defaultPolarity,
         scannerSensitivity:
@@ -65,27 +73,43 @@ function hydrateState(raw: string | null): AppState {
             note: s.note,
           }))
         : fallback.shortcuts,
-      presets:
-        Array.isArray(parsed.presets) && parsed.presets.length > 0
-          ? parsed.presets.map((p) => ({
-              id: p.id,
-              name: p.name,
-              description: p.description,
-              teamAName: p.teamAName,
-              teamBName: p.teamBName,
-              maxPoints: p.maxPoints,
-              defaultPolarity: p.defaultPolarity,
-              isBuiltIn: p.isBuiltIn,
-              shortcuts: Array.isArray(p.shortcuts)
-                ? p.shortcuts.map((s) => ({
-                    id: s.id,
-                    name: s.name,
-                    points: s.points,
-                    note: s.note,
-                  }))
-                : [],
-            }))
-          : fallback.presets,
+      presets: (() => {
+        if (!Array.isArray(parsed.presets) || parsed.presets.length === 0) {
+          return fallback.presets;
+        }
+        const hydrated: MatchPreset[] = parsed.presets.map((p) => ({
+          id: p.id,
+          name: p.name,
+          description: p.description,
+          teamAName: p.teamAName,
+          teamBName: p.teamBName,
+          maxPoints: p.maxPoints,
+          dominoSet: p.dominoSet === 'double-9' ? ('double-9' as const) : ('double-6' as const),
+          doubleBlankValue:
+            typeof p.doubleBlankValue === 'number' ? p.doubleBlankValue : 0,
+          tileOverrides: Array.isArray(p.tileOverrides) ? p.tileOverrides : [],
+          defaultPolarity: p.defaultPolarity,
+          isBuiltIn: p.isBuiltIn,
+          shortcuts: Array.isArray(p.shortcuts)
+            ? p.shortcuts.map((s) => ({
+                id: s.id,
+                name: s.name,
+                points: s.points,
+                note: s.note,
+              }))
+            : [],
+        }));
+        // Ensure Cuban Double-9 built-in preset appears when migrating older saved state
+        const cuban = BUILT_IN_PRESETS.find((b) => b.id === 'preset-cuban');
+        if (cuban && !hydrated.some((p) => p.id === cuban.id)) {
+          hydrated.push({
+            ...cuban,
+            tileOverrides: cloneTileOverrides(cuban.tileOverrides),
+            shortcuts: cuban.shortcuts.map((s) => ({ ...s })),
+          });
+        }
+        return hydrated;
+      })(),
       rounds: Array.isArray(parsed.rounds) ? parsed.rounds : [],
       seriesWins: {
         teamA: parsed.seriesWins?.teamA ?? 0,

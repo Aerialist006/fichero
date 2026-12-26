@@ -6,6 +6,8 @@ export type StartTabId = 'table' | 'history' | 'rules';
 
 export type TilePolarity = 'auto' | 'dark-pips' | 'light-pips';
 
+export type DominoSet = 'double-6' | 'double-9';
+
 export type RoundSource = 'manual' | 'scan' | 'shortcut';
 
 export type ThemeMode = 'light' | 'dark';
@@ -24,6 +26,14 @@ export interface ShortcutRule {
   note?: string;
 }
 
+/** Custom point override for a specific paired tile `[a|b]` (order-independent). */
+export interface TileOverrideRule {
+  id: string;
+  a: number;
+  b: number;
+  points: number;
+}
+
 export interface MatchPreset {
   id: string;
   name: string;
@@ -31,6 +41,10 @@ export interface MatchPreset {
   teamAName: string;
   teamBName: string;
   maxPoints: number;
+  dominoSet: DominoSet;
+  /** Special value for double blank `[0|0]`. `null` or `0` counts as 0. */
+  doubleBlankValue: number;
+  tileOverrides: TileOverrideRule[];
   shortcuts: ShortcutRule[];
   isBuiltIn?: boolean;
   defaultPolarity?: TilePolarity;
@@ -64,6 +78,9 @@ export interface CompletedMatch {
 
 export interface AppSettings {
   maxPoints: number;
+  dominoSet: DominoSet;
+  doubleBlankValue: number;
+  tileOverrides: TileOverrideRule[];
   theme: ThemeMode;
   language: LanguageCode;
   hapticsEnabled: boolean;
@@ -102,6 +119,29 @@ export interface DetectedPip {
   manual?: boolean;
 }
 
+export interface DominoEnd {
+  id: string;
+  x: number; // normalized top-left x (0..1)
+  y: number; // normalized top-left y (0..1)
+  width: number; // normalized width (0..1)
+  height: number; // normalized height (0..1)
+  value: number; // 0..6 (double-6) or 0..9 (double-9)
+}
+
+export interface PairedDominoTile {
+  id: string;
+  orientation: 'H' | 'V';
+  endA: DominoEnd;
+  endB: DominoEnd;
+  dividerX: number; // normalized center x (0..1)
+  dividerY: number; // normalized center y (0..1)
+  defaultPoints: number;
+  finalPoints: number;
+  overrideApplied: boolean;
+  confidence: number;
+  manual?: boolean;
+}
+
 export interface DetectedTile {
   x: number; // normalized center x (0..1)
   y: number; // normalized center y (0..1)
@@ -115,6 +155,7 @@ export interface DetectedTile {
 
 export interface PipDetectionResult {
   pips: DetectedPip[];
+  pairedTiles?: PairedDominoTile[];
   tiles?: DetectedTile[];
   backend?: 'onnx' | 'rust-cv' | 'web-cv';
   modelLoaded?: boolean;

@@ -9,15 +9,18 @@ import { ScannerView } from './components/ScannerView';
 import { ScoreboardView } from './components/ScoreboardView';
 import { SettingsPage } from './components/SettingsPage';
 import { ShortcutModal } from './components/ShortcutModal';
+import { TileOverrideModal } from './components/TileOverrideModal';
 import { VictoryModal } from './components/VictoryModal';
 import { cloneShortcuts, createDefaultState, createId } from './data/defaults';
 import { triggerHaptic } from './lib/haptics';
 import { getStrings } from './lib/i18n';
 import { loadAppState, saveAppState } from './lib/storage';
+import { canonicalTileKey, cloneTileOverrides } from './lib/tileRules';
 import type {
   AppSettings,
   AppState,
   CompletedMatch,
+  DominoSet,
   LanguageCode,
   MatchPreset,
   RoundEntry,
@@ -26,6 +29,7 @@ import type {
   TabId,
   TeamId,
   ThemeMode,
+  TileOverrideRule,
   TilePolarity,
 } from './types';
 
@@ -56,6 +60,12 @@ export default function App() {
   const [editingShortcut, setEditingShortcut] = useState<ShortcutRule | null>(
     null,
   );
+  const [tileOverrideModalOpen, setTileOverrideModalOpen] = useState(false);
+  const [overrideTargetPresetId, setOverrideTargetPresetId] = useState<
+    string | null
+  >(null);
+  const [editingTileOverride, setEditingTileOverride] =
+    useState<TileOverrideRule | null>(null);
   const [presetModalOpen, setPresetModalOpen] = useState(false);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const [confirmFactoryResetOpen, setConfirmFactoryResetOpen] = useState(false);
@@ -295,6 +305,9 @@ export default function App() {
           settings: {
             ...prev.settings,
             maxPoints: updated.maxPoints,
+            dominoSet: updated.dominoSet,
+            doubleBlankValue: updated.doubleBlankValue,
+            tileOverrides: cloneTileOverrides(updated.tileOverrides),
             defaultPolarity:
               updated.defaultPolarity ?? prev.settings.defaultPolarity,
           },
@@ -316,6 +329,9 @@ export default function App() {
         settings: {
           ...prev.settings,
           maxPoints: preset.maxPoints,
+          dominoSet: preset.dominoSet,
+          doubleBlankValue: preset.doubleBlankValue,
+          tileOverrides: cloneTileOverrides(preset.tileOverrides),
           defaultPolarity: preset.defaultPolarity ?? prev.settings.defaultPolarity,
           activePresetId: preset.id,
         },
@@ -337,6 +353,9 @@ export default function App() {
           teamAName: prev.teams.teamA.name,
           teamBName: prev.teams.teamB.name,
           maxPoints: prev.settings.maxPoints,
+          dominoSet: prev.settings.dominoSet,
+          doubleBlankValue: prev.settings.doubleBlankValue,
+          tileOverrides: cloneTileOverrides(prev.settings.tileOverrides),
           shortcuts: cloneShortcuts(prev.shortcuts),
           defaultPolarity: prev.settings.defaultPolarity,
           isBuiltIn: false,
@@ -436,6 +455,68 @@ export default function App() {
       showToast(t.toastShortcutDeleted);
     },
     [showToast, t.toastShortcutDeleted],
+  );
+
+  const handleSaveTileOverride = useCallback(
+    (rule: TileOverrideRule) => {
+      const targetId = overrideTargetPresetId;
+      if (!targetId) return;
+      setState((prev) => {
+        const key = canonicalTileKey(rule.a, rule.b);
+        const nextPresets = prev.presets.map((p) => {
+          if (p.id !== targetId) return p;
+          const existing = p.tileOverrides.findIndex(
+            (r) => r.id === rule.id || canonicalTileKey(r.a, r.b) === key,
+          );
+          const nextRules =
+            existing >= 0
+              ? p.tileOverrides.map((r, i) => (i === existing ? rule : r))
+              : [...p.tileOverrides, rule];
+          return { ...p, tileOverrides: nextRules };
+        });
+        const target = nextPresets.find((p) => p.id === targetId);
+        const syncActive = prev.settings.activePresetId === targetId && target;
+        return {
+          ...prev,
+          presets: nextPresets,
+          settings: syncActive
+            ? {
+                ...prev.settings,
+                tileOverrides: cloneTileOverrides(target.tileOverrides),
+              }
+            : prev.settings,
+        };
+      });
+    },
+    [overrideTargetPresetId],
+  );
+
+  const handleDeleteTileOverride = useCallback(
+    (presetId: string, ruleId: string) => {
+      setState((prev) => {
+        const nextPresets = prev.presets.map((p) =>
+          p.id === presetId
+            ? {
+                ...p,
+                tileOverrides: p.tileOverrides.filter((r) => r.id !== ruleId),
+              }
+            : p,
+        );
+        const target = nextPresets.find((p) => p.id === presetId);
+        const syncActive = prev.settings.activePresetId === presetId && target;
+        return {
+          ...prev,
+          presets: nextPresets,
+          settings: syncActive
+            ? {
+                ...prev.settings,
+                tileOverrides: cloneTileOverrides(target.tileOverrides),
+              }
+            : prev.settings,
+        };
+      });
+    },
+    [],
   );
 
   const handleUpdateSettings = useCallback((patch: Partial<AppSettings>) => {
@@ -601,6 +682,19 @@ export default function App() {
               onDeleteShortcut={(shortcutId) =>
                 handleDeleteShortcutFromPreset(editingPreset.id, shortcutId)
               }
+              onAddTileOverride={() => {
+                setOverrideTargetPresetId(editingPreset.id);
+                setEditingTileOverride(null);
+                setTileOverrideModalOpen(true);
+              }}
+              onEditTileOverride={(rule) => {
+                setOverrideTargetPresetId(editingPreset.id);
+                setEditingTileOverride(rule);
+                setTileOverrideModalOpen(true);
+              }}
+              onDeleteTileOverride={(ruleId) =>
+                handleDeleteTileOverride(editingPreset.id, ruleId)
+              }
               onDeletePreset={() => handleDeletePreset(editingPreset.id)}
             />
           )}
@@ -633,6 +727,9 @@ export default function App() {
           <ScannerView
             teams={state.teams}
             activeTeamId={state.activeTeamId}
+            dominoSet={state.settings.dominoSet}
+            doubleBlankValue={state.settings.doubleBlankValue}
+            tileOverrides={state.settings.tileOverrides}
             defaultPolarity={state.settings.defaultPolarity}
             defaultSensitivity={state.settings.scannerSensitivity}
             shortcuts={state.shortcuts}
@@ -641,10 +738,21 @@ export default function App() {
             onSelectTeam={(teamId) =>
               setState((prev) => ({ ...prev, activeTeamId: teamId }))
             }
-            onCommitScan={(totalPoints, pipCount, bonus) => {
+            onChangeDominoSet={(dominoSet: DominoSet) => {
+              if (state.settings.activePresetId) {
+                handleUpdatePreset(state.settings.activePresetId, { dominoSet });
+              } else {
+                handleUpdateSettings({ dominoSet });
+              }
+            }}
+            onCommitScan={(totalPoints, unitCount, mode, bonus) => {
               const label = bonus
-                ? t.scanComboLabel(pipCount, bonus.name)
-                : t.scanPipsLabel(pipCount);
+                ? mode === 'tiles'
+                  ? t.scanTilesComboLabel(unitCount, bonus.name)
+                  : t.scanComboLabel(unitCount, bonus.name)
+                : mode === 'tiles'
+                  ? t.scanTilesLabel(unitCount)
+                  : t.scanPipsLabel(unitCount);
               addRound(state.activeTeamId, totalPoints, 'scan', label, bonus);
             }}
             onUpdateScannerPrefs={(polarity: TilePolarity, sens: number) =>
@@ -652,6 +760,26 @@ export default function App() {
                 defaultPolarity: polarity,
                 scannerSensitivity: sens,
               })
+            }
+          />
+        )}
+
+        {tileOverrideModalOpen && overrideTargetPresetId && (
+          <TileOverrideModal
+            dominoSet={
+              state.presets.find((p) => p.id === overrideTargetPresetId)
+                ?.dominoSet ?? state.settings.dominoSet
+            }
+            initial={editingTileOverride}
+            t={t}
+            onClose={() => {
+              setTileOverrideModalOpen(false);
+              setEditingTileOverride(null);
+              setOverrideTargetPresetId(null);
+            }}
+            onSave={handleSaveTileOverride}
+            onDelete={(id) =>
+              handleDeleteTileOverride(overrideTargetPresetId, id)
             }
           />
         )}

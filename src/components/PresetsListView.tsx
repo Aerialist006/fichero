@@ -72,8 +72,8 @@ export function PresetsListView({
                 </div>
                 <div className="preset-card-meta tabular">
                   {preset.teamAName} {t.vs} {preset.teamBName} ·{' '}
-                  {t.firstToShort(preset.maxPoints)} ·{' '}
-                  {t.shortcutsCount(preset.shortcuts.length)}
+                  {preset.dominoSet === 'double-9' ? t.double9Label : t.double6Label} ·{' '}
+                  {t.firstToShort(preset.maxPoints)}
                 </div>
                 {preset.description && (
                   <div className="preset-card-meta" style={{ marginTop: 2 }}>
