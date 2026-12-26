@@ -12,12 +12,20 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
+function median(values: number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 === 0
+    ? (sorted[mid - 1] + sorted[mid]) * 0.5
+    : sorted[mid];
+}
+
 interface ColorIntegrals {
   R: Uint8Array;
   G: Uint8Array;
   B: Uint8Array;
   gray: Uint8Array;
-  sat: Uint8Array;
   iiR: Float64Array;
   iiG: Float64Array;
   iiB: Float64Array;
@@ -34,7 +42,6 @@ function buildColorIntegrals(
   const G = new Uint8Array(count);
   const B = new Uint8Array(count);
   const gray = new Uint8Array(count);
-  const sat = new Uint8Array(count);
 
   const stride = width + 1;
   const sz = stride * (height + 1);
@@ -57,14 +64,12 @@ function buildColorIntegrals(
       const g = data[p + 1];
       const b = data[p + 2];
       const lum = Math.round(r * 0.299 + g * 0.587 + b * 0.114);
-      const s = Math.max(r, g, b) - Math.min(r, g, b);
 
       const idx = yOff + x;
       R[idx] = r;
       G[idx] = g;
       B[idx] = b;
       gray[idx] = lum;
-      sat[idx] = s;
 
       sr += r;
       sg += g;
@@ -78,7 +83,7 @@ function buildColorIntegrals(
     }
   }
 
-  return { R, G, B, gray, sat, iiR, iiG, iiB, iiL };
+  return { R, G, B, gray, iiR, iiG, iiB, iiL };
 }
 
 function boxMean(
@@ -105,9 +110,10 @@ function boxMean(
 }
 
 /**
- * Color-aware adaptive pip detector: combines grayscale luminance contrast
- * with RGB Euclidean color distance so red, blue, green, yellow, and orange
- * pips are detected as reliably as classic black pips.
+ * Universal color-agnostic domino pip detector.
+ * Zero assumptions about tile color, luminance, or saturation: works equally
+ * well for black/colored pips on white/ivory, black pips on red/blue/green/wood,
+ * white/cream pips on black/red/blue/green, and foreshortened angled tiles.
  */
 function detectForPolarity(
   img: ColorIntegrals,
@@ -116,55 +122,52 @@ function detectForPolarity(
   polarity: 'dark-pips' | 'light-pips',
   sensitivity: number,
 ): { pips: CandidateBlob[]; contrastThreshold: number } {
-  const { R, G, B, gray, sat, iiR, iiG, iiB, iiL } = img;
+  const { R, G, B, gray, iiR, iiG, iiB, iiL } = img;
   const minDim = Math.min(width, height);
-  const winRadius = clamp(Math.round(minDim * 0.06), 12, 32);
-  const lumThresh = Math.round(48 - clamp(sensitivity, 0, 1) * 24);
-  const colorDistThresh = 68 - clamp(sensitivity, 0, 1) * 32;
+  const winRadius = clamp(Math.round(minDim * 0.042), 14, 24);
+  const s = clamp(sensitivity, 0, 1);
+  const lumThresh = Math.round(42 - s * 20);
+  const colorDistThresh = 62 - s * 26;
 
   const total = width * height;
   const mask = new Uint8Array(total);
+  const isDarkPolarity = polarity === 'dark-pips';
 
   for (let y = 0; y < height; y++) {
     const rowOff = y * width;
     for (let x = 0; x < width; x++) {
       const idx = rowOff + x;
       const ml = boxMean(iiL, width, height, x, y, winRadius);
+      const dL = gray[idx] - ml;
 
-      if (polarity === 'dark-pips') {
-        if (ml > 110) {
-          const l = gray[idx];
-          const isDark = l < ml - lumThresh && l < ml * 0.68;
-          let isColor = false;
-          if (!isDark && sat[idx] > 34) {
-            const mr = boxMean(iiR, width, height, x, y, winRadius);
-            const mg = boxMean(iiG, width, height, x, y, winRadius);
-            const mb = boxMean(iiB, width, height, x, y, winRadius);
-            const dist = Math.hypot(R[idx] - mr, G[idx] - mg, B[idx] - mb);
-            isColor = dist > colorDistThresh;
-          }
-          if (isDark || isColor) mask[idx] = 1;
-        }
-      } else if (ml < 155) {
-        const l = gray[idx];
-        const isBright = l > ml + lumThresh;
-        let isColor = false;
-        if (!isBright && sat[idx] > 48) {
+      if (isDarkPolarity) {
+        if (dL < -lumThresh) {
+          mask[idx] = 1;
+        } else if (dL < -8) {
           const mr = boxMean(iiR, width, height, x, y, winRadius);
           const mg = boxMean(iiG, width, height, x, y, winRadius);
           const mb = boxMean(iiB, width, height, x, y, winRadius);
-          const dist = Math.hypot(R[idx] - mr, G[idx] - mg, B[idx] - mb);
-          isColor = dist > colorDistThresh;
+          if (Math.hypot(R[idx] - mr, G[idx] - mg, B[idx] - mb) > colorDistThresh) {
+            mask[idx] = 1;
+          }
         }
-        if (isBright || isColor) mask[idx] = 1;
+      } else if (dL > lumThresh) {
+        mask[idx] = 1;
+      } else if (dL > 8) {
+        const mr = boxMean(iiR, width, height, x, y, winRadius);
+        const mg = boxMean(iiG, width, height, x, y, winRadius);
+        const mb = boxMean(iiB, width, height, x, y, winRadius);
+        if (Math.hypot(R[idx] - mr, G[idx] - mg, B[idx] - mb) > colorDistThresh) {
+          mask[idx] = 1;
+        }
       }
     }
   }
 
-  const minRadius = Math.max(2.4, minDim * 0.009);
-  const maxRadius = minDim * 0.065;
-  const minArea = Math.PI * minRadius * minRadius * 0.65;
-  const maxArea = Math.PI * maxRadius * maxRadius * 1.25;
+  const minRadius = Math.max(2.4, minDim * 0.0075);
+  const maxRadius = minDim * 0.075;
+  const minArea = Math.PI * minRadius * minRadius * 0.58;
+  const maxArea = Math.PI * maxRadius * maxRadius * 1.45;
 
   const visited = new Uint8Array(total);
   const queue = new Int32Array(total);
@@ -233,10 +236,11 @@ function detectForPolarity(
     const bw = maxX - minX + 1;
     const bh = maxY - minY + 1;
     const aspectRatio = Math.max(bw, bh) / Math.max(1, Math.min(bw, bh));
-    if (aspectRatio > 1.75) continue;
+    // Allow elliptical foreshortened pips on angled tiles (e.g. tilted table view)
+    if (aspectRatio > 2.45) continue;
 
     const fillFactor = area / (bw * bh);
-    if (fillFactor < 0.52 || fillFactor > 0.96) continue;
+    if (fillFactor < 0.45 || fillFactor > 0.96) continue;
 
     const cx = sumX / area;
     const cy = sumY / area;
@@ -244,42 +248,83 @@ function detectForPolarity(
     const br = sumR / area;
     const bg = sumG / area;
     const bb = sumB / area;
+    const bl = br * 0.299 + bg * 0.587 + bb * 0.114;
 
-    // Surrounding ring check in RGB color space (works for colored AND black pips!)
-    const ringR = Math.max(radius * 1.9, radius + 3.5);
-    let ringLumSum = 0;
-    let ringSatSum = 0;
-    let ringDistSum = 0;
-    let ringCount = 0;
+    // Elliptical RGB ring check around the pip matching any tile face color/saturation
+    const rrx = Math.max(bw * 0.72, bw * 0.5 + 2.5);
+    const rry = Math.max(bh * 0.72, bh * 0.5 + 2.5);
+    const ringR: number[] = [];
+    const ringG: number[] = [];
+    const ringB: number[] = [];
     let ringDistinct = 0;
+    let ringSameSign = 0;
+
     for (let k = 0; k < 12; k++) {
       const ang = (k / 12) * Math.PI * 2;
-      const rx = Math.round(cx + Math.cos(ang) * ringR);
-      const ry = Math.round(cy + Math.sin(ang) * ringR);
+      const rx = Math.round(cx + Math.cos(ang) * rrx);
+      const ry = Math.round(cy + Math.sin(ang) * rry);
       if (rx >= 0 && rx < width && ry >= 0 && ry < height) {
         const p = ry * width + rx;
-        ringCount++;
-        ringLumSum += gray[p];
-        ringSatSum += sat[p];
-        const d = Math.hypot(R[p] - br, G[p] - bg, B[p] - bb);
-        ringDistSum += d;
-        if (d > colorDistThresh * 0.8) ringDistinct++;
+        const pr = R[p];
+        const pg = G[p];
+        const pb = B[p];
+        const pl = pr * 0.299 + pg * 0.587 + pb * 0.114;
+        ringR.push(pr);
+        ringG.push(pg);
+        ringB.push(pb);
+        if (Math.hypot(pr - br, pg - bg, pb - bb) > colorDistThresh * 0.78) {
+          ringDistinct++;
+        }
+        if (isDarkPolarity ? pl > bl + 6 : pl < bl - 6) {
+          ringSameSign++;
+        }
       }
     }
 
-    if (ringCount < 8 || ringDistinct < Math.ceil(ringCount * 0.66)) continue;
+    const n = ringR.length;
+    if (
+      n < 9 ||
+      ringDistinct < Math.ceil(n * 0.66) ||
+      ringSameSign < Math.ceil(n * 0.58)
+    ) {
+      continue;
+    }
 
-    const ringMean = ringLumSum / ringCount;
-    const avgSat = ringSatSum / ringCount;
-    const avgColorDist = ringDistSum / ringCount;
-    if (polarity === 'dark-pips' && (ringMean < 145 || avgSat > 70)) continue;
-    if (polarity === 'light-pips' && ringMean > 110) continue;
+    // Ring uniformity: surrounding ring must sit mostly on a single uniform tile face
+    // (rejects wood grain, logos, shadows, and clutter WITHOUT banning colored tiles!)
+    const medR = median(ringR);
+    const medG = median(ringG);
+    const medB = median(ringB);
+    let inliers = 0;
+    let faceR = 0;
+    let faceG = 0;
+    let faceB = 0;
+    for (let j = 0; j < n; j++) {
+      if (Math.hypot(ringR[j] - medR, ringG[j] - medG, ringB[j] - medB) < 60) {
+        inliers++;
+        faceR += ringR[j];
+        faceG += ringG[j];
+        faceB += ringB[j];
+      }
+    }
+    if (inliers < Math.ceil(n * 0.58)) continue;
+
+    faceR /= inliers;
+    faceG /= inliers;
+    faceB /= inliers;
+    const faceContrast = Math.hypot(faceR - br, faceG - bg, faceB - bb);
+    if (faceContrast < 44) continue;
 
     const shapeScore =
-      clamp(1 - Math.abs(fillFactor - 0.785) * 1.6, 0, 1) *
-      clamp(1 - (aspectRatio - 1) * 0.65, 0, 1);
-    const contrastScore = clamp(avgColorDist / 190, 0, 1);
-    const confidence = clamp(shapeScore * 0.6 + contrastScore * 0.4, 0, 1);
+      clamp(1 - Math.abs(fillFactor - 0.785) * 1.4, 0, 1) *
+      clamp(1 - (aspectRatio - 1) * 0.35, 0, 1);
+    const contrastScore = clamp(faceContrast / 160, 0, 1);
+    const uniformScore = inliers / n;
+    const confidence = clamp(
+      shapeScore * 0.4 + contrastScore * 0.35 + uniformScore * 0.25,
+      0,
+      1,
+    );
 
     rawBlobs.push({ cx, cy, radius, confidence });
   }
@@ -289,7 +334,7 @@ function detectForPolarity(
     const radii = rawBlobs.map((b) => b.radius).sort((a, b) => a - b);
     const medianR = radii[Math.floor(radii.length / 2)];
     filtered = rawBlobs.filter(
-      (b) => b.radius >= medianR * 0.55 && b.radius <= medianR * 1.65,
+      (b) => b.radius >= medianR * 0.42 && b.radius <= medianR * 1.9,
     );
   }
 
@@ -300,7 +345,7 @@ function detectForPolarity(
     const clash = merged.find(
       (existing) =>
         Math.hypot(existing.cx - blob.cx, existing.cy - blob.cy) <
-        Math.max(existing.radius, blob.radius) * 1.25,
+        Math.max(existing.radius, blob.radius) * 1.15,
     );
     if (!clash) merged.push(blob);
   }
@@ -316,8 +361,13 @@ function scoreCandidateSet(blobs: CandidateBlob[]): number {
   const variance =
     radii.reduce((acc, r) => acc + (r - meanR) * (r - meanR), 0) / radii.length;
   const cv = meanR > 0 ? Math.sqrt(variance) / meanR : 1;
-  const consistencyBonus = clamp(1 - cv * 1.5, 0, 1);
-  return avgConf * 0.65 + consistencyBonus * 0.35 + Math.min(blobs.length, 24) * 0.015;
+  const consistencyBonus = clamp(1 - cv * 1.4, 0, 1);
+  // Count strongly helps auto-mode pick e.g. 32 white pips over 0 dark pips on red dominoes
+  return (
+    avgConf * 0.45 +
+    consistencyBonus * 0.2 +
+    Math.min(blobs.length, 40) * 0.035
+  );
 }
 
 export function detectDominoPips(
@@ -334,11 +384,17 @@ export function detectDominoPips(
   let result = detectForPolarity(img, width, height, chosenPolarity, sensitivity);
 
   if (polarity === 'auto') {
-    const lightAttempt = detectForPolarity(img, width, height, 'light-pips', sensitivity);
+    const lightAttempt = detectForPolarity(
+      img,
+      width,
+      height,
+      'light-pips',
+      sensitivity,
+    );
     const darkScore = scoreCandidateSet(result.pips);
     const lightScore = scoreCandidateSet(lightAttempt.pips);
     if (
-      lightScore > darkScore + 0.05 ||
+      lightScore > darkScore + 0.04 ||
       (result.pips.length === 0 && lightAttempt.pips.length > 0)
     ) {
       chosenPolarity = 'light-pips';
@@ -373,7 +429,7 @@ export function detectDominoPips(
  * Unified detector entry point:
  * - Inside Tauri: sends raw RGBA pixel bytes directly via binary IPC (zero Base64)
  *   to Rust `detect_dominoes_raw` (pure-Rust `tract-onnx` YOLO when bundled, or native Rust CV).
- * - Outside Tauri: executes the identical color-aware detector directly in-browser.
+ * - Outside Tauri: executes the identical color-agnostic detector directly in-browser.
  */
 export async function detectDominoesUnified(
   imageData: ImageData,

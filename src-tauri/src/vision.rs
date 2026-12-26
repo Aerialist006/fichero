@@ -136,7 +136,6 @@ struct ColorIntegrals {
     g: Vec<u8>,
     b: Vec<u8>,
     gray: Vec<u8>,
-    sat: Vec<u8>,
     ii_r: Vec<u64>,
     ii_g: Vec<u64>,
     ii_b: Vec<u64>,
@@ -149,7 +148,6 @@ fn build_color_integrals(rgba: &[u8], w: usize, h: usize) -> ColorIntegrals {
     let mut g_ch = vec![0u8; count];
     let mut b_ch = vec![0u8; count];
     let mut gray = vec![0u8; count];
-    let mut sat = vec![0u8; count];
     let stride = w + 1;
     let sz = stride * (h + 1);
     let mut ii_r = vec![0u64; sz];
@@ -176,7 +174,6 @@ fn build_color_integrals(rgba: &[u8], w: usize, h: usize) -> ColorIntegrals {
             g_ch[idx] = gr;
             b_ch[idx] = b;
             gray[idx] = lum;
-            sat[idx] = r.max(gr).max(b) - r.min(gr).min(b);
 
             sr += r as u64;
             sg += gr as u64;
@@ -194,7 +191,6 @@ fn build_color_integrals(rgba: &[u8], w: usize, h: usize) -> ColorIntegrals {
         g: g_ch,
         b: b_ch,
         gray,
-        sat,
         ii_r,
         ii_g,
         ii_b,
@@ -217,9 +213,22 @@ fn local_mean(integral: &[u64], w: usize, h: usize, x: usize, y: usize, radius: 
     sum as f32 / area
 }
 
-/// Color-aware adaptive pip detector mirroring `src/lib/pipDetector.ts`:
-/// combines grayscale luminance contrast with RGB Euclidean color distance so
-/// red, blue, green, yellow, and orange pips are detected alongside black pips.
+fn median_f32(values: &mut [f32]) -> f32 {
+    if values.is_empty() {
+        return 0.0;
+    }
+    values.sort_by(|a, b| a.total_cmp(b));
+    let mid = values.len() / 2;
+    if values.len() % 2 == 0 {
+        (values[mid - 1] + values[mid]) * 0.5
+    } else {
+        values[mid]
+    }
+}
+
+/// Universal color-agnostic adaptive pip detector mirroring `src/lib/pipDetector.ts`.
+/// Works on ANY tile color (white, ivory, black, red, blue, green, wood) and ANY
+/// pip color (black, white, cream, red, blue, green, yellow) without saturation bans.
 fn detect_blobs_for_polarity(
     img: &ColorIntegrals,
     w: usize,
@@ -228,11 +237,11 @@ fn detect_blobs_for_polarity(
     sensitivity: f32,
 ) -> (Vec<CandidateBlob>, u32) {
     let min_dim = w.min(h) as f32;
-    let win_radius = (min_dim * 0.06).round().clamp(12.0, 32.0) as usize;
+    let win_radius = (min_dim * 0.042).round().clamp(14.0, 24.0) as usize;
     let s = sensitivity.clamp(0.0, 1.0);
-    let contrast_threshold = (48.0 - s * 24.0).round() as u32;
+    let contrast_threshold = (42.0 - s * 20.0).round() as u32;
     let lum_thresh = contrast_threshold as f32;
-    let color_dist_thresh = 68.0 - s * 32.0;
+    let color_dist_thresh = 62.0 - s * 26.0;
 
     let total = w * h;
     let mut mask = vec![0u8; total];
@@ -241,52 +250,48 @@ fn detect_blobs_for_polarity(
         for x in 0..w {
             let idx = row + x;
             let ml = local_mean(&img.ii_l, w, h, x, y, win_radius);
+            let dl = img.gray[idx] as f32 - ml;
             if dark_pips {
-                if ml > 110.0 {
-                    let l = img.gray[idx] as f32;
-                    let is_dark = l < ml - lum_thresh && l < ml * 0.68;
-                    let mut is_color = false;
-                    if !is_dark && img.sat[idx] > 34 {
-                        let mr = local_mean(&img.ii_r, w, h, x, y, win_radius);
-                        let mg = local_mean(&img.ii_g, w, h, x, y, win_radius);
-                        let mb = local_mean(&img.ii_b, w, h, x, y, win_radius);
-                        let dr = img.r[idx] as f32 - mr;
-                        let dg = img.g[idx] as f32 - mg;
-                        let db = img.b[idx] as f32 - mb;
-                        is_color = (dr * dr + dg * dg + db * db).sqrt() > color_dist_thresh;
-                    }
-                    if is_dark || is_color {
-                        mask[idx] = 1;
-                    }
-                }
-            } else if ml < 155.0 {
-                let l = img.gray[idx] as f32;
-                let is_bright = l > ml + lum_thresh;
-                let mut is_color = false;
-                if !is_bright && img.sat[idx] > 48 {
+                if dl < -lum_thresh {
+                    mask[idx] = 1;
+                } else if dl < -8.0 {
                     let mr = local_mean(&img.ii_r, w, h, x, y, win_radius);
                     let mg = local_mean(&img.ii_g, w, h, x, y, win_radius);
                     let mb = local_mean(&img.ii_b, w, h, x, y, win_radius);
                     let dr = img.r[idx] as f32 - mr;
                     let dg = img.g[idx] as f32 - mg;
                     let db = img.b[idx] as f32 - mb;
-                    is_color = (dr * dr + dg * dg + db * db).sqrt() > color_dist_thresh;
+                    if (dr * dr + dg * dg + db * db).sqrt() > color_dist_thresh {
+                        mask[idx] = 1;
+                    }
                 }
-                if is_bright || is_color {
+            } else if dl > lum_thresh {
+                mask[idx] = 1;
+            } else if dl > 8.0 {
+                let mr = local_mean(&img.ii_r, w, h, x, y, win_radius);
+                let mg = local_mean(&img.ii_g, w, h, x, y, win_radius);
+                let mb = local_mean(&img.ii_b, w, h, x, y, win_radius);
+                let dr = img.r[idx] as f32 - mr;
+                let dg = img.g[idx] as f32 - mg;
+                let db = img.b[idx] as f32 - mb;
+                if (dr * dr + dg * dg + db * db).sqrt() > color_dist_thresh {
                     mask[idx] = 1;
                 }
             }
         }
     }
 
-    let min_r = (min_dim * 0.009).max(2.4);
-    let max_r = min_dim * 0.065;
-    let min_area = std::f32::consts::PI * min_r * min_r * 0.65;
-    let max_area = std::f32::consts::PI * max_r * max_r * 1.25;
+    let min_r = (min_dim * 0.0075).max(2.4);
+    let max_r = min_dim * 0.075;
+    let min_area = std::f32::consts::PI * min_r * min_r * 0.58;
+    let max_area = std::f32::consts::PI * max_r * max_r * 1.45;
 
     let mut visited = vec![0u8; total];
     let mut queue = Vec::with_capacity(256);
     let mut raw: Vec<CandidateBlob> = Vec::new();
+    let mut ring_r_vals = Vec::with_capacity(12);
+    let mut ring_g_vals = Vec::with_capacity(12);
+    let mut ring_b_vals = Vec::with_capacity(12);
 
     for i in 0..total {
         if mask[i] == 0 || visited[i] != 0 {
@@ -356,12 +361,12 @@ fn detect_blobs_for_polarity(
         let bw = (max_x - min_x + 1) as f32;
         let bh = (max_y - min_y + 1) as f32;
         let aspect = bw.max(bh) / bw.min(bh).max(1.0);
-        if aspect > 1.75 {
+        if aspect > 2.45 {
             continue;
         }
 
         let fill = area_f / (bw * bh);
-        if !(0.52..=0.96).contains(&fill) {
+        if !(0.45..=0.96).contains(&fill) {
             continue;
         }
 
@@ -371,50 +376,90 @@ fn detect_blobs_for_polarity(
         let br = sum_r / area_f;
         let bg = sum_g / area_f;
         let bb = sum_b / area_f;
+        let bl = br * 0.299 + bg * 0.587 + bb * 0.114;
 
-        let ring_r = (radius * 1.9).max(radius + 3.5);
-        let mut ring_lum_sum = 0.0f32;
-        let mut ring_sat_sum = 0.0f32;
-        let mut ring_dist_sum = 0.0f32;
-        let mut ring_count = 0usize;
+        let rrx = (bw * 0.72).max(bw * 0.5 + 2.5);
+        let rry = (bh * 0.72).max(bh * 0.5 + 2.5);
+        ring_r_vals.clear();
+        ring_g_vals.clear();
+        ring_b_vals.clear();
         let mut ring_distinct = 0usize;
+        let mut ring_same_sign = 0usize;
+
         for k in 0..12 {
             let ang = (k as f32 / 12.0) * std::f32::consts::TAU;
-            let rx = (cx + ang.cos() * ring_r).round() as isize;
-            let ry = (cy + ang.sin() * ring_r).round() as isize;
+            let rx = (cx + ang.cos() * rrx).round() as isize;
+            let ry = (cy + ang.sin() * rry).round() as isize;
             if rx >= 0 && rx < w as isize && ry >= 0 && ry < h as isize {
                 let p = ry as usize * w + rx as usize;
-                ring_count += 1;
-                ring_lum_sum += img.gray[p] as f32;
-                ring_sat_sum += img.sat[p] as f32;
-                let dr = img.r[p] as f32 - br;
-                let dg = img.g[p] as f32 - bg;
-                let db = img.b[p] as f32 - bb;
-                let d = (dr * dr + dg * dg + db * db).sqrt();
-                ring_dist_sum += d;
-                if d > color_dist_thresh * 0.8 {
+                let pr = img.r[p] as f32;
+                let pg = img.g[p] as f32;
+                let pb = img.b[p] as f32;
+                let pl = pr * 0.299 + pg * 0.587 + pb * 0.114;
+                ring_r_vals.push(pr);
+                ring_g_vals.push(pg);
+                ring_b_vals.push(pb);
+                let dr = pr - br;
+                let dg = pg - bg;
+                let db = pb - bb;
+                if (dr * dr + dg * dg + db * db).sqrt() > color_dist_thresh * 0.78 {
                     ring_distinct += 1;
+                }
+                if (dark_pips && pl > bl + 6.0) || (!dark_pips && pl < bl - 6.0) {
+                    ring_same_sign += 1;
                 }
             }
         }
-        if ring_count < 8 || ring_distinct < (ring_count * 66 + 99) / 100 {
+
+        let n = ring_r_vals.len();
+        if n < 9
+            || ring_distinct < (n * 66 + 99) / 100
+            || ring_same_sign < (n * 58 + 99) / 100
+        {
             continue;
         }
 
-        let ring_mean = ring_lum_sum / ring_count as f32;
-        let avg_sat = ring_sat_sum / ring_count as f32;
-        let avg_color_dist = ring_dist_sum / ring_count as f32;
-        if dark_pips && (ring_mean < 145.0 || avg_sat > 70.0) {
-            continue;
+        let mut rr_copy = ring_r_vals.clone();
+        let mut rg_copy = ring_g_vals.clone();
+        let mut rb_copy = ring_b_vals.clone();
+        let med_r = median_f32(&mut rr_copy);
+        let med_g = median_f32(&mut rg_copy);
+        let med_b = median_f32(&mut rb_copy);
+
+        let mut inliers = 0usize;
+        let mut face_r = 0.0f32;
+        let mut face_g = 0.0f32;
+        let mut face_b = 0.0f32;
+        for j in 0..n {
+            let dr = ring_r_vals[j] - med_r;
+            let dg = ring_g_vals[j] - med_g;
+            let db = ring_b_vals[j] - med_b;
+            if (dr * dr + dg * dg + db * db).sqrt() < 60.0 {
+                inliers += 1;
+                face_r += ring_r_vals[j];
+                face_g += ring_g_vals[j];
+                face_b += ring_b_vals[j];
+            }
         }
-        if !dark_pips && ring_mean > 110.0 {
+        if inliers < (n * 58 + 99) / 100 {
             continue;
         }
 
-        let shape_score = (1.0 - (fill - 0.785).abs() * 1.6).clamp(0.0, 1.0)
-            * (1.0 - (aspect - 1.0) * 0.65).clamp(0.0, 1.0);
-        let contrast_score = (avg_color_dist / 190.0).clamp(0.0, 1.0);
-        let confidence = (shape_score * 0.6 + contrast_score * 0.4).clamp(0.0, 1.0);
+        face_r /= inliers as f32;
+        face_g /= inliers as f32;
+        face_b /= inliers as f32;
+        let face_contrast =
+            ((face_r - br).powi(2) + (face_g - bg).powi(2) + (face_b - bb).powi(2)).sqrt();
+        if face_contrast < 44.0 {
+            continue;
+        }
+
+        let shape_score = (1.0 - (fill - 0.785).abs() * 1.4).clamp(0.0, 1.0)
+            * (1.0 - (aspect - 1.0) * 0.35).clamp(0.0, 1.0);
+        let contrast_score = (face_contrast / 160.0).clamp(0.0, 1.0);
+        let uniform_score = inliers as f32 / n as f32;
+        let confidence =
+            (shape_score * 0.4 + contrast_score * 0.35 + uniform_score * 0.25).clamp(0.0, 1.0);
 
         raw.push(CandidateBlob {
             cx,
@@ -430,7 +475,7 @@ fn detect_blobs_for_polarity(
         let mut radii: Vec<f32> = filtered.iter().map(|b| b.radius).collect();
         radii.sort_by(|a, b| a.total_cmp(b));
         let median_r = radii[radii.len() / 2];
-        filtered.retain(|b| b.radius >= median_r * 0.55 && b.radius <= median_r * 1.65);
+        filtered.retain(|b| b.radius >= median_r * 0.42 && b.radius <= median_r * 1.9);
     }
 
     // Merge overlapping detections
@@ -439,7 +484,7 @@ fn detect_blobs_for_polarity(
     for blob in filtered {
         let overlaps = merged.iter().any(|e| {
             let d = (e.cx - blob.cx).hypot(e.cy - blob.cy);
-            d < e.radius.max(blob.radius) * 1.25
+            d < e.radius.max(blob.radius) * 1.15
         });
         if !overlaps {
             merged.push(blob);
@@ -461,8 +506,8 @@ fn score_set(blobs: &[CandidateBlob]) -> f32 {
         .sum::<f32>()
         / blobs.len() as f32;
     let cv = if mean_r > 0.0 { var.sqrt() / mean_r } else { 1.0 };
-    let consistency = (1.0 - cv * 1.5).clamp(0.0, 1.0);
-    avg_conf * 0.65 + consistency * 0.35 + (blobs.len().min(24) as f32) * 0.015
+    let consistency = (1.0 - cv * 1.4).clamp(0.0, 1.0);
+    avg_conf * 0.45 + consistency * 0.2 + (blobs.len().min(40) as f32) * 0.035
 }
 
 /// Optional pure-Rust ONNX inference hook via `tract-onnx` when compiled with `--features onnx`.
