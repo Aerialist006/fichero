@@ -184,7 +184,13 @@ jobs:
           head -n 45 src-tauri/gen/android/app/build.gradle.kts
 
       - name: Build signed Android release APK
-        run: npx tauri android build --apk --target aarch64
+        run: |
+          if [ -f "src-tauri/models/domino_detector.onnx" ]; then
+            echo "ONNX model detected — enabling pure-Rust tract-onnx backend"
+            npx tauri android build --apk --target aarch64 --features onnx
+          else
+            npx tauri android build --apk --target aarch64
+          fi
 
       - name: Prepare versioned APK and verify signature
         id: find-apk

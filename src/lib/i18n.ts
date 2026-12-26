@@ -77,6 +77,8 @@ export interface Translations {
   polarityIvory: string;
   polarityDark: string;
   detectionSensitivity: string;
+  detectorBackendLabel: string;
+  debugSamplesLabel: string;
 
   // History
   currentTab: (n: number) => string;
@@ -283,6 +285,8 @@ const EN: Translations = {
   polarityIvory: 'Ivory',
   polarityDark: 'Dark',
   detectionSensitivity: 'Detection sensitivity',
+  detectorBackendLabel: 'Engine',
+  debugSamplesLabel: 'Debug sample photos (local only)',
 
   currentTab: (n) => `Current (${n})`,
   archiveTab: (n) => `Archive (${n})`,
@@ -489,6 +493,8 @@ const ES: Translations = {
   polarityIvory: 'Marfil',
   polarityDark: 'Oscuras',
   detectionSensitivity: 'Sensibilidad',
+  detectorBackendLabel: 'Motor',
+  debugSamplesLabel: 'Fotos de prueba (solo local)',
 
   currentTab: (n) => `Actual (${n})`,
   archiveTab: (n) => `Archivo (${n})`,

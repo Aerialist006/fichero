@@ -8,10 +8,19 @@ import {
   type MouseEvent,
 } from 'react';
 import { createId } from '../data/defaults';
+import {
+  DEBUG_SAMPLE_IMAGES,
+  DEBUG_SAMPLE_PHOTOS,
+  type DebugSamplePhoto,
+} from '../lib/debugConfig';
 import type { Translations } from '../lib/i18n';
-import { detectDominoPips, extractScaledImageData } from '../lib/pipDetector';
+import {
+  detectDominoesUnified,
+  extractScaledImageData,
+} from '../lib/pipDetector';
 import type {
   DetectedPip,
+  DetectedTile,
   PipDetectionResult,
   ShortcutRule,
   TeamConfig,
@@ -65,6 +74,7 @@ export function ScannerView({
   const [sensitivity, setSensitivity] = useState<number>(defaultSensitivity);
   const [detection, setDetection] = useState<PipDetectionResult | null>(null);
   const [pips, setPips] = useState<DetectedPip[]>([]);
+  const [tiles, setTiles] = useState<DetectedTile[]>([]);
   const [selectedBonusId, setSelectedBonusId] = useState<string | null>(null);
 
   const selectedBonus =
@@ -97,12 +107,13 @@ export function ScannerView({
     };
   }, [stopCamera, onClose]);
 
-  const runDetection = useCallback((pol: TilePolarity, sens: number) => {
+  const runDetection = useCallback(async (pol: TilePolarity, sens: number) => {
     const imgData = rawImageDataRef.current;
     if (!imgData) return;
-    const result = detectDominoPips(imgData, pol, sens);
+    const result = await detectDominoesUnified(imgData, pol, sens);
     setDetection(result);
     setPips(result.pips);
+    setTiles(result.tiles ?? []);
   }, []);
 
   const startCamera = async () => {
@@ -156,7 +167,12 @@ export function ScannerView({
   };
 
   const processCanvasSource = useCallback(
-    (source: CanvasImageSource, width: number, height: number, label: string) => {
+    async (
+      source: CanvasImageSource,
+      width: number,
+      height: number,
+      label: string,
+    ) => {
       const { canvas, imageData } = extractScaledImageData(
         source,
         width,
@@ -169,9 +185,14 @@ export function ScannerView({
       setSnapshotLabel(label);
       setHasSnapshot(true);
 
-      const result = detectDominoPips(imageData, polarity, sensitivity);
+      const result = await detectDominoesUnified(
+        imageData,
+        polarity,
+        sensitivity,
+      );
       setDetection(result);
       setPips(result.pips);
+      setTiles(result.tiles ?? []);
     },
     [polarity, sensitivity],
   );
@@ -250,17 +271,36 @@ export function ScannerView({
     }
   };
 
+  const handleLoadDebugSample = (sample: DebugSamplePhoto) => {
+    if (!DEBUG_SAMPLE_IMAGES) return;
+    stopCamera();
+    setCameraError(null);
+    const img = new Image();
+    img.onload = () => {
+      processCanvasSource(img, img.naturalWidth, img.naturalHeight, sample.label);
+    };
+    img.onerror = () => {
+      setCameraError(t.imageReadError);
+    };
+    img.src = sample.src;
+  };
+
   const handleClearSnapshot = () => {
     rawImageDataRef.current = null;
     setHasSnapshot(false);
     setSnapshotUrl(null);
     setDetection(null);
     setPips([]);
+    setTiles([]);
     setSelectedBonusId(null);
   };
 
   const activeTeam = teams[activeTeamId];
-  const baseCount = pips.length;
+  const tilePipTotal = tiles.reduce((sum, tl) => sum + (tl.pipCount ?? 0), 0);
+  const baseCount =
+    detection?.backend === 'onnx' && tiles.length > 0 && tilePipTotal > 0
+      ? tilePipTotal
+      : pips.length;
   const totalWithBonus = baseCount + (selectedBonus ? selectedBonus.points : 0);
 
   return (
@@ -325,6 +365,37 @@ export function ScannerView({
                 role="button"
                 aria-label={t.overlayAria}
               >
+                {tiles.map((tile, idx) => (
+                  <div
+                    key={`tile-${idx}`}
+                    style={{
+                      position: 'absolute',
+                      left: `${(tile.x - tile.width / 2) * 100}%`,
+                      top: `${(tile.y - tile.height / 2) * 100}%`,
+                      width: `${tile.width * 100}%`,
+                      height: `${tile.height * 100}%`,
+                      border: '2px solid #ffffff',
+                      boxShadow: '0 0 0 1px #09090b',
+                      pointerEvents: 'none',
+                    }}
+                  >
+                    <span
+                      style={{
+                        position: 'absolute',
+                        top: -18,
+                        left: 0,
+                        background: '#09090b',
+                        color: '#ffffff',
+                        fontSize: 10,
+                        fontWeight: 700,
+                        padding: '1px 5px',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {tile.label}
+                    </span>
+                  </div>
+                ))}
                 {pips.map((pip, index) => {
                   const sizePct = Math.max(pip.r * 2.1 * 100, 4.4);
                   return (
@@ -658,7 +729,48 @@ export function ScannerView({
             value={sensitivity}
             onChange={(e) => handleSensitivityChange(Number(e.target.value))}
           />
+          {detection?.backend && (
+            <div
+              style={{
+                marginTop: 10,
+                paddingTop: 10,
+                borderTop: '1px solid var(--color-border)',
+                fontSize: 11.5,
+                color: 'var(--color-muted-foreground)',
+              }}
+            >
+              {t.detectorBackendLabel}:{' '}
+              <strong style={{ color: 'var(--color-foreground)' }}>
+                {detection.backend === 'onnx'
+                  ? 'ONNX (Rust)'
+                  : detection.backend === 'rust-cv'
+                    ? 'Rust CV'
+                    : 'Web CV'}
+              </strong>
+            </div>
+          )}
         </div>
+
+        {/* Debug-only local sample photos (hidden & excluded from git when VITE_DEBUG_SAMPLES !== 'true') */}
+        {DEBUG_SAMPLE_IMAGES && DEBUG_SAMPLE_PHOTOS.length > 0 && (
+          <div style={{ marginTop: 16 }}>
+            <div className="section-label" style={{ marginBottom: 8 }}>
+              {t.debugSamplesLabel}
+            </div>
+            <div className="chip-row">
+              {DEBUG_SAMPLE_PHOTOS.map((sample) => (
+                <button
+                  key={sample.id}
+                  type="button"
+                  className="chip"
+                  onClick={() => handleLoadDebugSample(sample)}
+                >
+                  {sample.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -1,3 +1,4 @@
+import { isTauriRuntime } from './storage';
 import type { DetectedPip, PipDetectionResult, TilePolarity } from '../types';
 
 interface CandidateBlob {
@@ -328,12 +329,55 @@ export function detectDominoPips(
   const processingMs = Math.round(performance.now() - start);
   return {
     pips,
+    tiles: [],
+    backend: 'web-cv',
+    modelLoaded: false,
     polarityUsed: chosenPolarity,
     width,
     height,
     processingMs,
     contrastThreshold: result.contrastThreshold,
   };
+}
+
+/**
+ * Unified detector entry point:
+ * - Inside Tauri: sends raw RGBA pixel bytes directly via binary IPC (zero Base64)
+ *   to Rust `detect_dominoes_raw` (pure-Rust `tract-onnx` YOLO when model is bundled,
+ *   otherwise native Rust Stage-2 adaptive pip detector).
+ * - In Web Preview: falls back seamlessly to `detectDominoPips`.
+ */
+export async function detectDominoesUnified(
+  imageData: ImageData,
+  polarity: TilePolarity = 'auto',
+  sensitivity = 0.55,
+): Promise<PipDetectionResult> {
+  if (isTauriRuntime()) {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const rawBytes = new Uint8Array(
+        imageData.data.buffer,
+        imageData.data.byteOffset,
+        imageData.data.byteLength,
+      );
+      const result = await invoke<PipDetectionResult>(
+        'detect_dominoes_raw',
+        rawBytes,
+        {
+          headers: {
+            'x-width': String(imageData.width),
+            'x-height': String(imageData.height),
+            'x-polarity': polarity,
+            'x-sensitivity': String(sensitivity),
+          },
+        },
+      );
+      return result;
+    } catch {
+      // Fall back to client-side detector if native command fails
+    }
+  }
+  return detectDominoPips(imageData, polarity, sensitivity);
 }
 
 /** Downscales a canvas/image source cleanly for fast mobile CV detection */

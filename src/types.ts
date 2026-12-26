@@ -102,8 +102,22 @@ export interface DetectedPip {
   manual?: boolean;
 }
 
+export interface DetectedTile {
+  x: number; // normalized center x (0..1)
+  y: number; // normalized center y (0..1)
+  width: number; // normalized width (0..1)
+  height: number; // normalized height (0..1)
+  confidence: number;
+  classId: number;
+  label: string;
+  pipCount?: number | null;
+}
+
 export interface PipDetectionResult {
   pips: DetectedPip[];
+  tiles?: DetectedTile[];
+  backend?: 'onnx' | 'rust-cv' | 'web-cv';
+  modelLoaded?: boolean;
   polarityUsed: 'dark-pips' | 'light-pips';
   width: number;
   height: number;

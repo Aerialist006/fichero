@@ -9,6 +9,12 @@ edition = "2021"
 name = "fichero_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+default = []
+# Enable pure-Rust ONNX inference for custom-trained YOLO11n/YOLOv8n domino models
+# Place model at src-tauri/models/domino_detector.onnx and build with `--features onnx`
+onnx = ["dep:tract-onnx"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -16,3 +22,4 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "~2.12.5", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tract-onnx = { version = "0.23.12", optional = true }

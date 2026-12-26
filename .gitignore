@@ -13,6 +13,10 @@ src-tauri/gen/schemas/
 src-tauri/gen/android/
 src-tauri/gen/apple/
 
+# Local debug sample images (never commit or upload to GitHub!)
+public/debug-samples/
+debug-samples/
+
 # Keystores & signing secrets (never commit!)
 *.jks
 *.keystore
